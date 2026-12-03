@@ -23,7 +23,7 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.1   # this action publishes exact versions only, no moving v10 tag
         with:
           python-version: "3.12"
           enable-cache: true
