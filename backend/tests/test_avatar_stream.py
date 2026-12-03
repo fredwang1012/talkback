@@ -16,6 +16,7 @@ CHUNKS = [b"\x00\x00\x00\x18ftypiso5", b"moof-1", b"mdat-1", b"moof-2"]
 def stream_env(tmp_path, monkeypatch, *, fail_after=None, status=200, headers=None):
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     monkeypatch.setattr(settings, "access_token", "")
+    monkeypatch.setattr(settings, "boson_api_key", "k" * 20)   # dummy: Boson is mocked below
     monkeypatch.setattr(main, "avatar_bucket", TokenBucket(1000, 60))
     monkeypatch.setattr("app.boson.MAX_RETRIES", 0)
     voices.save_voice("me", "voice_abc")

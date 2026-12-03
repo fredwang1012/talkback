@@ -41,6 +41,7 @@ def test_clone_rejects_a_non_image_face_before_calling_boson(env):  # noqa: F811
 def lipsync_env(tmp_path, monkeypatch, video_status="completed"):
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     monkeypatch.setattr(settings, "access_token", "")
+    monkeypatch.setattr(settings, "boson_api_key", "k" * 20)   # dummy: Boson is mocked below
     monkeypatch.setattr(main, "avatar_bucket", TokenBucket(1000, 60))
     voices.save_voice("me", "voice_abc")
     faces.create_face(PNG, "me", voice="voice_abc")
