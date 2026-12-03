@@ -26,12 +26,15 @@ class Settings(BaseSettings):
     gcp_region: str = "us-central1"
     # Gemini 3 on a new project is served from "global", not us-central1. Empty uses gcp_region.
     gemini_location: str = ""
+    # Google AI Studio API key (#137): Gemini without a Google Cloud project, used when Vertex (GCP_PROJECT + ADC) is
+    # not usable (app/gemini.py). Never logged or returned.
+    gemini_api_key: str = Field(default="", repr=False)
     gcp_bucket: str = ""
     retrieval_backend: Literal["local", "vertex"] = "local"
     # local backend: give each published upload multilingual-e5 embeddings in the background (app/local_index.py), so
     # it is searched by meaning like the shipped books. Needs the optional "embed" extra; without it BM25 keeps serving.
     local_embed_uploads: bool = True
-    # Who writes talk-mode answers. None = follow retrieval_backend (vertex -> gemini, local -> realtime).
+    # Who writes talk-mode answers. None = gemini with RETRIEVAL_BACKEND=vertex or a GEMINI_API_KEY, else realtime.
     answer_backend: Literal["gemini", "realtime"] | None = None
     gemini_model: str = "gemini-2.5-flash"
     # book processing (cast, dialogue, recap notes, equations, series checks); empty = gemini_model. Flash-Lite runs on a
@@ -49,6 +52,8 @@ class Settings(BaseSettings):
         return self.gemini_location or self.gcp_region
     vs_collection: str = "chunks"
 
+    # The library that reads uploaded PDFs (app/pdfdoc.py): pymupdf (AGPL-3.0) or pdfium (pypdfium2, Apache / BSD).
+    pdf_engine: Literal["pymupdf", "pdfium"] = "pymupdf"
     # Uploaded novels: cast, dialogue split and summaries by an LLM after the text ingest (app/enrich).
     usage_log_file: bool = True       # append every billable call to data/cache/usage.jsonl (off on Cloud Run: logs only)
     upload_enrich: bool = True
@@ -81,6 +86,15 @@ class Settings(BaseSettings):
     # Lip-sync output size (docs.boson.ai input-options): 640x640 $0.09/min; 480x640 (3:4 portrait) and 640x480 $0.07/min.
     avatar_size: Literal["640x640", "480x640", "640x480"] = "640x640"
 
+    # Live avatar sessions (#140): Boson renders a preset face (GET /v1/avatars) live into a LiveKit Cloud room, driven
+    # by the reply audio the browser streams to it. Off unless all three LiveKit values are set. Faces of our own keep
+    # the per-sentence clips (Boson has no way yet to make an avatar from our photos).
+    livekit_url: str = ""                                    # wss://<project>.livekit.cloud
+    livekit_api_key: str = Field(default="", repr=False)
+    livekit_api_secret: str = Field(default="", repr=False)
+    live_avatar_max_seconds: int = 900       # a session's hard cap (Boson bills the slot while it is held)
+    live_avatar_max_sessions: int = 2        # live sessions this server holds at once (Boson slots are scarce)
+
     # Per-account separation for the live Cloud Run deploy (Google sign-in via IAP). Off everywhere else.
     per_user: bool = False
     iap_audience: str = ""        # /projects/PROJECT_NUMBER/locations/REGION/services/SERVICE
@@ -104,11 +118,17 @@ class Settings(BaseSettings):
 
     @property
     def effective_answer_backend(self) -> str:
-        return self.answer_backend or ("gemini" if self.retrieval_backend == "vertex" else "realtime")
+        if self.answer_backend:
+            return self.answer_backend
+        return "gemini" if self.retrieval_backend == "vertex" or self.gemini_api_key else "realtime"
 
     @property
     def vs_collection_path(self) -> str:
         return f"projects/{self.gcp_project}/locations/{self.gcp_region}/collections/{self.vs_collection}"
+
+    @property
+    def live_avatar_enabled(self) -> bool:
+        return bool(self.livekit_url and self.livekit_api_key and self.livekit_api_secret and self.boson_api_key)
 
     def require_boson_key(self) -> str:
         if not self.boson_api_key:

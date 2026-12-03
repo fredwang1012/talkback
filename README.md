@@ -16,11 +16,17 @@ Five fully processed public-domain books ship in the repo, so everything works w
 - **A full cast.** Every line is spoken by its character with Higgs TTS 3 tags: one of 20 emotions per line,
   whispering and shouting from the speech tags, sound effects (laughter, sighs, humming), pauses at scene breaks, and
   songs that are actually sung. Two voices (male and female) or one.
-- **Talk to the characters, hands-free.** Hold Space to ask, or turn on hands-free: Boson's `semantic_vad` decides
-  when your question has ended, and you can talk over the character to interrupt.
+- **Talk to the characters, hands-free, while you read.** Hold Space, press the mic or type a question on the reading
+  screen: reading pauses, the character answers (text in a small bubble) and reading picks up at the same sentence.
+  Start with a name ("Alice, ...") to ask that character. Or turn on hands-free: Boson's `semantic_vad` decides when
+  your question has ended, and you can talk over the character (or the book) to interrupt.
+- **A face like a podcast player.** The face sits in a corner mini player (play/pause, expand, hide); expand it to a
+  near full-screen view with the sentence being read, the controls and the conversation. Esc or a swipe down collapses.
 - **Faces.** Lip-synced with Higgs Avatar and streamed, so the video starts before the render ends. Any voice can
   drive any face.
 - **Your own voice.** Clone a voice from a recording and give it a face from a photo or your webcam.
+- **Live faces (optional).** With a LiveKit Cloud project set in `.env`, a Boson preset face (Claire, Emma or James)
+  can answer live in the Talkback view: its voice and lips come from one stream. Your own faces keep per-sentence clips.
 - **No spoilers.** The server only gives a character passages and summaries up to your position; characters you have
   not met yet are locked. Turn Spoilers on for full-book knowledge.
 - **Voice commands.** "Read chapter 3", "go back a bit", "slower", "recap the last chapter", "bookmark this".
@@ -48,22 +54,24 @@ Open **http://localhost:8000** in desktop Chrome, Edge or Firefox and allow the 
 `cd frontend && npm run dev` and open http://localhost:5173 (Vite proxies to port 8000; set `TALKBACK_API` for another).
 
 Try it: open *Alice's Adventures in Wonderland* and press play; open **Character Control** to change voices and
-faces; switch to **Talkback**, pick the Cheshire Cat, hold Space and ask a question; ask about something later in the
-book and it declines.
+faces; while it reads, hold Space (or type in the box under the cast list) and ask "Cheshire Cat, why do you grin?";
+ask about something later in the book and it declines. **Talkback** is still there as a full conversation view.
 
-Keys: hold Space to talk, K play/pause, left/right sentence, `[` `]` speed, T switches Read/Talkback, backtick opens
-the debug drawer. Audio is generated on demand and cached in `data/cache/`, so a passage costs credit only once.
+Keys: hold Space to talk, K play/pause, left/right sentence, `[` `]` speed, T switches Read/Talkback, Esc collapses the
+expanded face player, backtick opens the debug drawer. Audio is generated on demand and cached in `data/cache/`, so a passage costs credit only once.
 
 ### What needs more than a Boson key
 
-| Feature | Boson key only | With Google Cloud |
-| --- | --- | --- |
-| Sample books: reading, full cast, faces, voice cloning, voice questions | Yes | Yes |
-| Spoiler-safe search | BM25 (or BM25 + multilingual-e5 with `uv sync --extra embed`) | Vertex AI Vector Search |
-| Answers | Written and spoken by Higgs Realtime | Written by Gemini (with web search), spoken by Higgs TTS |
-| Uploads | Narrator reading, name-based cast | Full processing: cast, dialogue voices, recaps, equations |
+| Feature | Boson key only | With a Gemini API key (no Google Cloud) | With Google Cloud |
+| --- | --- | --- | --- |
+| Sample books: reading, full cast, faces, voice cloning, voice questions | Yes | Yes | Yes |
+| Spoiler-safe search | BM25 (or BM25 + multilingual-e5 with `uv sync --extra embed`) | Same as Boson key only | Vertex AI Vector Search |
+| Answers | Written and spoken by Higgs Realtime | Written by Gemini (with web search), spoken by Higgs TTS | Written by Gemini (with web search), spoken by Higgs TTS |
+| Uploads | Narrator reading, name-based cast | Full processing: cast, dialogue voices, recaps, equations | Full processing: cast, dialogue voices, recaps, equations |
 
-Google Cloud: set `RETRIEVAL_BACKEND=vertex` and `GCP_PROJECT`, then `gcloud auth application-default login`.
+Gemini API key: set `GEMINI_API_KEY` to a Google AI Studio key (free tier, rate-limited; same Flash / Flash-Lite
+models). Google Cloud: set `RETRIEVAL_BACKEND=vertex` and `GCP_PROJECT`, then `gcloud auth application-default login`.
+With both, Vertex is used; `/api/health` says which (`llm`: `vertex`, `ai_studio` or null).
 `PUBLIC_API_URL` points at an optional hosted processing service; when it is closed or unreachable, the local
 fallbacks are used and the page says why. Clear it to never contact it. Every setting is listed in `.env.example`
 and `backend/app/config.py`.
@@ -112,7 +120,7 @@ No test calls a paid API; every provider is faked.
 
 - Without Google Cloud, search is keyword-based unless the `embed` extra is installed (a large PyTorch download).
 - Reading position is kept per browser, not per account.
-- Uploads must be in English. Talking in other languages works.
+- Uploads in other languages (Spanish, French, Chinese and others) are detected and read in their language, but highlighting lights a sentence or two at a time instead of each word, and sound effects, singing and rule-based whisper/shout are English-only.
 - Hands-free works best with headphones; laptop speakers can trigger barge-in.
 - Streaming lip-sync needs MediaSource, which iOS Safari lacks (clips render first there).
 - Textbook tables are dropped.

@@ -50,6 +50,13 @@ def _public_api_off_unless_a_test_says_otherwise(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _default_caps_unless_a_test_says_otherwise(monkeypatch):
+    """A developer's .env (raised upload caps, ENRICH_FALLBACK_ON_429) never changes the cap and 429 tests."""
+    for name in ("upload_book_cap_usd", "upload_total_cap_usd", "enrich_fallback_on_429"):
+        monkeypatch.setattr(settings, name, type(settings).model_fields[name].default, raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _no_auto_rechunk_unless_a_test_says_otherwise(monkeypatch):
     """Tests load the committed data/books: the server's background re-chunk (books._upgrade) must never rewrite them."""
     monkeypatch.setattr(settings, "auto_rechunk", False, raising=False)
@@ -74,6 +81,7 @@ def _never_reach_real_google(monkeypatch):
     """A developer's .env (GCP_PROJECT, GEMINI_LOCATION) never makes a test call real Gemini or Vertex: there is no
     project by default, and building a real google-genai client fails loudly. Tests that need one set their own fake."""
     monkeypatch.setattr(settings, "gcp_project", "", raising=False)
+    monkeypatch.setattr(settings, "gemini_api_key", "", raising=False)   # nor an AI Studio key (app/gemini.py)
     monkeypatch.setattr(settings, "enrich_gemini_model", "", raising=False)   # tests assert the default model
     import google.genai as genai
 
@@ -93,5 +101,5 @@ def _no_local_upload_embedding_unless_a_test_says_otherwise(monkeypatch):
 @pytest.fixture(autouse=True)
 def _no_index_retry_waits(monkeypatch):
     """Vertex indexing retries after 30 s and 90 s in production; tests retry at once."""
-    from app import main
-    monkeypatch.setattr(main, "INDEX_RETRY_WAITS_S", (0.0, 0.0))
+    from app import processing
+    monkeypatch.setattr(processing, "INDEX_RETRY_WAITS_S", (0.0, 0.0))
