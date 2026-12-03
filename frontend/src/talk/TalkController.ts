@@ -44,6 +44,9 @@ export const MERGE_MS = 600;
 /** How many queued sentences are synthesised ahead of the one being spoken. */
 export const PREFETCH_DEPTH = 3;
 
+/** #79 group scene: at most this many characters answer one question (each answer is a separate, paid answer). */
+export const MAX_GROUP = 3;
+
 export type TalkState =
   | "reading" | "listening" | "transcribing" | "retrieving" | "answering" | "resuming" | "talk-idle";
 
@@ -105,6 +108,8 @@ export interface TalkSession {
    * clear, so a hands-free turn must end with this or the next question carries every earlier one. Optional.
    */
   clearInput?(): void;
+  /** B1: the answers are written and voiced by Higgs TTS in the browser, so the session voice is never heard. Optional. */
+  readonly textMode?: boolean;
   /** Server turns: hold the mic (nothing sent) while our own playback could be heard; release it with a pre-roll
    * (ms of the held audio sent first, a barge-in) or without (the held audio is dropped). Optional. */
   setMicHold?(hold: boolean, preRollMs?: number): void;
@@ -167,6 +172,21 @@ export interface TalkDeps {
   onHeard?: (text: string) => void;
   /** True while answer audio is coming out of the speakers (drives the waveform). */
   onSpeaking?: (speaking: boolean) => void;
+  /**
+   * #34: who a question is addressed to (a character the reader may talk to now), or null to keep the current
+   * speaker. Asked once per question, before it is shown or answered; never during a quiz (the reply is an answer).
+   */
+  route?: (query: string) => string | null;
+  /** #34: a question was addressed to someone else: they answer it (and the questions after it). */
+  onRoute?: (speakerId: string) => void;
+  /**
+   * #34: hands-free while the book is read aloud. The reading voice through the speakers is treated like the
+   * character's: on Boson's turn detection the mic is held while it plays (the server must not take the book for a
+   * question) and a barge-in needs clear speech over its echo, as over an answer. Off: only answers count as echo.
+   */
+  readingIsEcho?: boolean;
+  /** #79: the next character of a group round starts answering (`index` >= 1; the first is the one talked to). */
+  onRoundTurn?: (speakerId: string, index: number) => void;
   now?: () => number;
   autoResumeDelayMs?: number;
   transcriptTimeoutMs?: number;
@@ -233,6 +253,11 @@ export class TalkController {
   private emptyTurns = 0; // real server turns in a row without a transcript
   private serverGaveUp = false; // fell back to the local gate after EMPTY_TURNS_FALLBACK of them
   private recentQuestions: string[] = []; // for the transcription language hint
+  private group: string[] = []; // #79: the other characters every question also goes to, in order
+  // #79: the group round of the current question: who answers, who answers now (`at`), and whether the session voice
+  // was switched for it. Tied to its turn: a barge-in, a new question or Stop bumps the turn and the rest never answer.
+  private round: { turn: number; query: string; speakers: string[]; at: number; voiced: boolean } | null = null;
+  private restoring: Promise<void> | null = null; // #79: the voice of the one talked to being put back after a round
   private hint: string | null = null;
   private off: () => void;
 
@@ -293,8 +318,9 @@ export class TalkController {
     if (this.holdTimer) { clearTimeout(this.holdTimer); this.holdTimer = null; }
     const now = this.d.now();
     const tail = this.quietSince + TalkController.MIC_HOLD_TAIL - now;
-    const want = this.handsFree && this.serverMode && !this.bargeOpen && (this.speaking || tail > 0);
-    if (want && !this.speaking) this.holdTimer = setTimeout(() => { this.holdTimer = null; this.updateMicHold(); }, tail);
+    const want = this.handsFree && this.serverMode && !this.bargeOpen && (this.speaking || this.holdForReading || tail > 0);
+    // only a tail ends by itself: a hold for the reading ends when the reading stops (noteLevel), not on a timer
+    if (want && !this.speaking && tail > 0) this.holdTimer = setTimeout(() => { this.holdTimer = null; this.updateMicHold(); }, tail);
     this.applyHold(want);
   }
 
@@ -306,6 +332,12 @@ export class TalkController {
   }
 
   private static readonly MIC_HOLD_TAIL = MIC_HOLD_TAIL_MS;
+
+  private holdForReading = false; // #34 server turns: the mic is held because the book is being read aloud
+  /** #34: the book is being read aloud right now, and that counts as echo (`readingIsEcho`). */
+  private readingAloud(): boolean {
+    return !!this.d.readingIsEcho && this.handsFree && this._state === "reading" && this.d.reader.isPlaying();
+  }
 
   /** The sentence audio started or stopped coming out of the speakers (drives the face and the waveform). */
   notePlaying(on: boolean): void { this.setSpeaking(on && this._state === "answering"); }
@@ -329,6 +361,46 @@ export class TalkController {
     if (id !== this.speakerId) this.endQuiz(); // a quiz belongs to the one who asked it
     this.speakerId = id;
     try { await this.d.session.setVoice(this.d.voiceFor(id)); } catch { /* the next ensureOpen reconnects with the right voice */ }
+  }
+
+  /**
+   * #34: a question addressed to another character goes to them: the speaker changes before the question is shown
+   * (so its bubble, voice, face and memory are theirs). True when it changed; the Realtime session's voice is then
+   * switched by `routedVoice` once nothing is being cancelled (the Gemini path voices each sentence itself).
+   */
+  private routeQuestion(query: string): boolean {
+    // during a quiz the reply is an answer, and an answer may well be a name ("The Knave of Hearts."): never routed
+    if (this.quiz) return false;
+    const id = this.d.route?.(query) ?? null;
+    if (!id || id === this.speakerId) return false;
+    this.endQuiz(); // a quiz belongs to the one who asked it
+    this.speakerId = id;
+    this.d.onRoute?.(id);
+    return true;
+  }
+
+  /** The routed speaker's voice on the Realtime session (never rejects: the next ensureOpen reconnects anyway). */
+  private async routedVoice(changed: boolean): Promise<void> {
+    if (!changed || (this.d.answer && this.d.speaker)) return;
+    try { await this.d.session.setVoice(this.d.voiceFor(this.speakerId)); } catch { /* reconnects on the next open */ }
+  }
+
+  /**
+   * #79 group scene: every question also goes to these characters, one after the other in this order, after the one
+   * talked to (at most MAX_GROUP in all; duplicates and the one talked to are dropped). [] = a normal one-to-one chat.
+   */
+  setGroup(ids: string[]): void {
+    this.group = [...new Set(ids)].filter(Boolean).slice(0, MAX_GROUP); // startRound drops the one talked to and caps the round
+  }
+
+  /** Who answers now: the current character of a group round, else the one talked to. */
+  get answerSpeaker(): string {
+    const r = this.liveRound();
+    return r ? r.speakers[r.at] : this.speakerId;
+  }
+
+  private liveRound() {
+    return this.round && this.round.turn === this.turn ? this.round : null;
   }
 
   /** The resolved voice of the current speaker changed (Talk voice pick, cast edit, late cast load): re-apply it. */
@@ -368,6 +440,7 @@ export class TalkController {
     this.strongGate.reset();
     this.echo.reset();
     this.bargeOpen = false;
+    this.holdForReading = false;
     this.emptyTurns = 0;
     if (on) this.serverGaveUp = false; // a fresh hands-free session gives Boson's turn detection another chance
     if (!on) this.applyHold(false);
@@ -397,8 +470,15 @@ export class TalkController {
     const now = this.d.now();
     const dt = this.lastLevelAt === null ? 0 : Math.min(200, Math.max(0, now - this.lastLevelAt));
     this.lastLevelAt = now;
-    if (this.speaking) this.echo.feed(rms, now); // what the mic hears of the character: barge-in must be well over it
+    const reading = this.readingAloud();
+    // what the mic hears of the character (or of the book read aloud, #34): barge-in must be well over it
+    if (this.speaking || reading) this.echo.feed(rms, now);
     if (this.serverMode) { // #135: the server decides the turns; the level detects barge-in (and wakes a closed session)
+      if (reading !== this.holdForReading) { // the book started or stopped being read aloud: hold the mic, or release it
+        this.holdForReading = reading;
+        if (reading) this.bargeOpen = false;
+        this.updateMicHold();
+      }
       if (this.micHeld) { // the character speaks (or its tail): the server hears nothing; clear speech over it cuts in
         const ev = this.strongGate.feed(rms, now, this.echo.profile());
         if (ev === "start" && ["reading", "talk-idle", "answering", "resuming"].includes(this._state)) this.bargeIn();
@@ -416,7 +496,7 @@ export class TalkController {
       }
       return;
     }
-    const overSpeech = this._state !== "listening" && (this.speaking || now - this.quietSince < TalkController.ECHO_TAIL_MS);
+    const overSpeech = this._state !== "listening" && (this.speaking || reading || now - this.quietSince < TalkController.ECHO_TAIL_MS);
     const ev = this.gate.feed(rms, now, overSpeech ? this.echo.profile() : undefined);
     if (ev === "start" && ["reading", "talk-idle", "answering", "resuming"].includes(this._state)) void this.beginTurn(true, overSpeech);
     else if (ev === "stop" && this._state === "listening") { this.handsFreeTurn = true; void this.pttUp(); } // a pressed turn ends on silence too, and is never a tap
@@ -533,8 +613,11 @@ export class TalkController {
     const query = transcript && transcript.type === "transcript" ? transcript.text.trim() : "";
     this.latency = { commitToTranscriptMs: this.d.now() - t0 };
     if (!query) { this.noTranscript(); return; } // nothing heard (silence, a failed or late transcription): never ask an empty question
+    const routed = this.routeQuestion(query);
     this.d.onTranscript?.(query);
     this.noteQuestion(query);
+    await this.routedVoice(routed);
+    if (turn !== this.turn) return;
 
     await this.answerQuery(turn, query);
   }
@@ -663,9 +746,11 @@ export class TalkController {
     }
     this.emptyTurns = 0;
     this.latency = { commitToTranscriptMs: this.d.now() - srv.stoppedAt };
+    const routed = this.routeQuestion(query);
     this.d.onTranscript?.(query);
     this.noteQuestion(query);
     await this.opening; // a barge-in's cancel must be acknowledged before our response.create
+    await this.routedVoice(routed);
     if (turn !== this.turn) return;
     await this.answerQuery(turn, query);
   }
@@ -695,12 +780,15 @@ export class TalkController {
     if (this.d.reader.isPlaying()) this.d.reader.pause();
     this.d.onCaption?.("", false);
     this.latency = {};
+    const routed = this.routeQuestion(query); // before onTranscript: the question bubble is the routed speaker's
     this.d.onTranscript?.(query);
     this.noteQuestion(query);
     this.set("retrieving");
     if ((wasAnswering || wasBusy) && !viaAnswer) {
       try { await this.d.session.interrupt(); } catch (e) { this.fail(turn, e); return; }
     }
+    if (turn !== this.turn) return;
+    await this.routedVoice(routed);
     if (turn !== this.turn) return;
     if (!(this.d.answer && this.d.speaker)) {
       try { await this.d.session.ensureOpen(this.d.voiceFor(this.speakerId)); } catch (e) { this.fail(turn, e); return; }
@@ -732,13 +820,13 @@ export class TalkController {
     return { quiz: q, n };
   }
 
-  private async answerQuery(turn: number, query: string): Promise<void> {
+  private async answerQuery(turn: number, query: string, step = false): Promise<void> {
     this.set("retrieving");
     const r0 = this.d.now();
-    const quiz = this.quizTurn(query);
+    const quiz = step ? null : this.quizTurn(query);
     if (this.d.answer && this.d.speaker) {
       // Gemini writes the answer (no Realtime, so no function calling): a plain spoken command is acted on here instead
-      const intent = this.d.tools ? parseIntent(query) : null;
+      const intent = this.d.tools && !step ? parseIntent(query) : null;
       if (intent && this.d.tools) {
         const outcome = this.runTool(intent.name, intent.args);
         if (outcome.ok && outcome.ask) { void this.streamAndSpeak(turn, outcome.ask, r0); return; } // quiz / explain: Gemini answers it aloud
@@ -748,12 +836,25 @@ export class TalkController {
         this.endTurn();
         return;
       }
+      if (!step) this.startRound(turn, query, !!quiz);
       void this.streamAndSpeak(turn, quiz ? quizGeminiQuery(quiz.quiz, quiz.n, query) : query, r0);
       return;
     }
+    if (!step) this.startRound(turn, query, !!quiz);
+    const who = this.answerSpeaker;
+    // a later character of a round: the Realtime voice is per session, so it is switched for them (ensureOpen: nothing
+    // when it is already that voice; TalkClient reconnects if refused) while the passages are fetched. Text mode: Higgs
+    // TTS speaks the answer in their voice, the session voice is never heard
+    let voicing: Promise<void> = Promise.resolve();
+    if (step && !this.d.session.textMode) {
+      const voice = this.d.voiceFor(who);
+      const r = this.liveRound();
+      if (r) r.voiced = voice !== this.d.voiceFor(this.speakerId);
+      voicing = this.d.session.ensureOpen(voice).catch(() => { /* answered in the old voice: still their words */ });
+    }
     let instructions: string;
     try {
-      const res = await this.withTimeout(this.d.retrieve(query, this.d.reader.currentPara(), this.speakerId), this.d.retrieveTimeoutMs);
+      const res = await this.withTimeout(this.d.retrieve(query, this.d.reader.currentPara(), who), this.d.retrieveTimeoutMs);
       instructions = res.instructions;
     } catch (e) {
       if (turn !== this.turn) return;
@@ -763,6 +864,9 @@ export class TalkController {
     }
     if (turn !== this.turn) return;
     this.latency.retrieveMs = this.d.now() - r0;
+    await voicing;
+    if (this.restoring) await this.restoring; // a round's voice restore (refused: a reconnect) must not close this answer's socket
+    if (turn !== this.turn) return;
 
     this.set("answering");
     const a0 = this.d.now();
@@ -829,7 +933,7 @@ export class TalkController {
     }, this.d.firstSentenceTimeoutMs ?? 15000);
 
     try {
-      await answer(query, this.d.reader.currentPara(), this.speakerId, (text) => {
+      await answer(query, this.d.reader.currentPara(), this.answerSpeaker, (text) => {
         if (!alive() || !text.trim()) return;
         if (delivered++ === 0) {
           clearTimer();
@@ -874,7 +978,8 @@ export class TalkController {
       this.latency.firstAudioMs ??= this.d.now() - a0;
       this.d.onLatency?.({ ...this.latency });
     } else if (first?.type === "response-done") {
-      this.afterAnswer(); // finished without any audio: nothing to wait for
+      // finished without any audio: nothing to wait for (unless its playback-drained, emitted with it, already ended it)
+      if (this._state === "answering") this.afterAnswer();
     } else if (!first) {
       this.d.onToast?.("The answer took too long. Continuing the story.");
       void this.d.session.interrupt().catch(() => {});
@@ -925,7 +1030,13 @@ export class TalkController {
 
   /** The model stopped to act: run each call in the reader, hand the results back, and let it go on speaking. */
   private onToolCalls(calls: ToolCall[]): void {
+    // #79: a command is the reader's, not a question for the group: it runs once, in the first answer, and the others do
+    // not answer; a later character of a round never runs one again
+    const r = this.liveRound();
+    const again = r !== null && r.at > 0;
+    if (r && !again) this.endRound();
     const results: ToolResult[] = calls.map((c) => {
+      if (again) return { callId: c.callId, output: "Not run: the reader's request was already handled. Just answer the question in character." };
       const outcome = this.d.tools ? this.runTool(c.name, c.args) : { ok: false, output: "Tools are not available here.", chip: null };
       return { callId: c.callId, output: outcome.output };
     });
@@ -955,6 +1066,7 @@ export class TalkController {
   }
 
   private afterAnswer(): void {
+    if (this.nextInRound()) return;
     const p = this.quizPending;
     this.quizPending = null;
     if (p && this.quiz === p.quiz) { // the graded answer is complete: it counts; the last one ends the quiz
@@ -974,8 +1086,41 @@ export class TalkController {
     }
   }
 
+  // ---- group scene (#79) -----------------------------------------------------------------------------------
+
+  /** A new question: a group round when other characters are picked (not during a quiz, which is one-to-one). */
+  private startRound(turn: number, query: string, quiz: boolean): void {
+    this.endRound();
+    const speakers = [this.speakerId, ...this.group.filter((id) => id !== this.speakerId)].slice(0, MAX_GROUP);
+    if (quiz || speakers.length < 2) return;
+    this.round = { turn, query, speakers, at: 0, voiced: false };
+  }
+
+  /** One answer of the round is complete: the next character answers the same question (true), or the round is over. */
+  private nextInRound(): boolean {
+    const r = this.liveRound();
+    if (!r || r.at + 1 >= r.speakers.length) { this.endRound(); return false; }
+    r.at++;
+    this.d.onRoundTurn?.(r.speakers[r.at], r.at);
+    void this.answerQuery(r.turn, r.query, true);
+    return true;
+  }
+
+  /** The round is over (or abandoned): the session voice goes back to the one talked to. */
+  private endRound(): void {
+    const r = this.round;
+    this.round = null;
+    if (!r?.voiced) return;
+    // the next answer waits for it (answerQuery): TalkClient takes the voice at once, so a refused update would
+    // otherwise close the socket under that answer
+    const p: Promise<void> = this.d.session.setVoice(this.d.voiceFor(this.speakerId)).catch(() => {})
+      .finally(() => { if (this.restoring === p) this.restoring = null; });
+    this.restoring = p;
+  }
+
   /** Back to where we were: resume reading only if the story was playing when the question started. */
   private backToReading(): void {
+    this.endRound(); // cut off, failed or stopped: the rest of a group round never answers
     const index = this.resumeIndex;
     const wasPlaying = this.wasPlayingBeforePress;
     this.quizPending = null; // the turn ended without a complete answer (or reading goes on): it does not count

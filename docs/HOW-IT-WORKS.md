@@ -146,7 +146,7 @@ upload can be moved later with "Move to Textbooks / Novels".
 
 **Moving shelves** (`main.change_kind`, `POST /api/books/{id}/kind`, uploads only): textbook -> novel starts enrichment
 unless characters exist; novel -> textbook **re-reads the original PDF as a textbook** (`ingest_upload.rebuild_textbook_text`
-in a thread, outside the write lock) so equations, code listings and nested sections come back (figures do not yet), applies it
+in a thread, outside the write lock) so equations, code listings, nested sections and figures (cropped into the book's figures dir, #118) come back, applies it
 under the book's write lock (`apply_textbook_text`; summaries are dropped because their paragraph numbers belong to
 the old text), rebuilds the local index, deletes stale Vertex datapoints, re-indexes, restarts the equations job, and
 writes textbook notes if needed. A kind change is refused (409) while any job runs (`_kind_claims`, `_enrich_jobs`,
@@ -237,7 +237,7 @@ span with its reading (≤ 120 chars) inside the sentence, and the chunker measu
 form (`_fit_pieces`). `tts_cache.align_timestamps` maps each spoken word of the reading back to the formula's
 character span.
 
-**Fallbacks.** No Gemini (no `GCP_PROJECT`): pictures only, or the public service on a clone
+**Fallbacks.** No Gemini (no `GCP_PROJECT` or `GEMINI_API_KEY`): pictures only, or the public service on a clone
 (`public_client.transcribe_equations`, section 21). A failed batch stays pictures. Never raises.
 
 ### 4.4 Figures
@@ -639,6 +639,22 @@ speech is audible (`reader/FaceView.tsx`). Layers are never swapped (no black fl
 
 ## 10. Talkback: push-to-talk, typed, hands-free
 
+Since #34 all of this also works on the reading screen, with no switch to Talkback: the Stage has the ask bar
+(`reader/AskBar.tsx`: mic, type box, hands-free with a headphone hint) and so does the expanded face player. A question
+pauses the reading; after the answer, auto-resume continues at the start of the same sentence. The answer's text shows
+in a small dismissable bubble by the face player (`reader/playerLogic.latestExchange`; only questions asked this visit).
+**Who answers:** `talk/route.addressedSpeaker` looks for an address, not a mention: the name (full, an alias, or one of
+its words that no other candidate shares) at the start followed by a comma or nothing ("Alice, ..."), at the end after a
+comma ("..., Alice?"), or after "ask" / "talk to" / "speak with" at the start ("Can I speak with Alice?", not "Why did
+the Queen ask Alice ...?"). Candidates are who the open view offers (`talkbackLogic.routeCandidates`: narrator + met
+main characters; everyone only in Talkback with spoilers on, since read mode keeps the unmet locked (#94); none for
+textbooks or the pinned demo). The controller asks `route(query)` once per question (never during a quiz: the reply is
+an answer, maybe a name), before `onTranscript`, so the question bubble, retrieval speaker, Gemini voice and
+face are the routed character's; on the Realtime path the session voice is switched (`setVoice`) after any cancel, just
+before the answer is requested. The routed character stays picked. **Hands-free while reading:** with `readingIsEcho`
+the book read aloud counts like the character's own voice: on server turns the mic is held while it plays (Boson must
+not take the book for a question), and a barge-in needs the stricter echo-relative profile (local gate and hold alike).
+
 ### 10.1 State machine
 
 `talk/TalkController.ts`: `reading -> listening -> transcribing -> retrieving -> answering -> resuming -> reading`
@@ -814,8 +830,14 @@ must stay short; capped at 8,000 chars).
 ### 12.1 Realtime vs Gemini answer paths
 
 `main.answer_backend()` -> `/api/health.answer_backend`, read by `useTalk.answersViaGemini`:
-- `ANSWER_BACKEND` explicit; else `vertex` retrieval -> **gemini**; local retrieval -> **realtime**; a clone with the
-  public service reachable -> **gemini** (answers written by the service).
+- `ANSWER_BACKEND` explicit; else `vertex` retrieval or a `GEMINI_API_KEY` -> **gemini**; local retrieval ->
+  **realtime**; a clone with the public service reachable -> **gemini** (answers written by the service).
+- Which Gemini endpoint (`app/gemini.py`, #137, `/api/health.llm`): **vertex** with `GCP_PROJECT` (and, when a key is
+  also set, Application Default Credentials that load), else **ai_studio** with `GEMINI_API_KEY` (same google-genai
+  SDK in API-key mode, same model ids, Grounding with Google Search included), else none. Every Gemini call (answers,
+  upload processing, translation, face detect/describe, equations) builds its client through `gemini.client()`.
+  AI Studio's per-minute 429s (worded "check your plan and billing details") are retried through the shared pacer;
+  a per-day quota is not (`retrying._ai_studio_per_minute`).
 - **Realtime path, text mode (opt-in, B1: `?answers=text` or localStorage `talkback:answers=text`)**: `/api/retrieve` (`text_answer: true`) returns `instructions`
   (persona + rules + story so far + passages + the chat so far + the spoken-output and `[feeling]` marker rule, the
   same `ANSWER_SUFFIX` Gemini gets) -> `TalkClient.respond` sends `response.create {instructions, input: [the
@@ -890,6 +912,18 @@ no sentence arrives within 15 s (`firstSentenceTimeoutMs`) and speaks sentences 
   socket after a speaker switch once no answer is in progress, so each character's session holds only its own chat.
 - Chat is kept per book in memory + sessionStorage (`talkback:chat:<bookId>`, ≤ 50 messages); "Clear" also resets the
   Realtime conversation.
+- Group scene (#79): with others picked under "Also ask", `TalkController` runs a round for each question: the one
+  talked to answers, then each other in order (at most `MAX_GROUP = 3`), each a normal answer for that speaker id
+  (retrieval, persona, voice and face). `onRoundTurn` opens the next speaker's bubble; `groupRound.historyFor` gives
+  each later speaker their own turns (with the round questions they answered) plus the round's earlier answers as
+  named lines (`ChatTurn.name` ≤ 80 chars, rendered "Name: text" by `personas.format_history`, ≤ 300 chars each, ≤ 8
+  lines in all). On the Realtime path (audio mode) the session voice is switched with `ensureOpen` (nothing when it
+  is already that voice; `session.update`, reconnect if refused) while each later answer's passages are fetched, and
+  restored after; the next question waits for that restore. Text mode never switches it (Higgs TTS speaks each
+  answer in its speaker's voice). A tool call (a spoken command) ends the round: it runs once and nobody else
+  answers; a later character's tool call is never run. The round is tied to its turn: Stop, a barge-in or a new
+  question bump the turn and nobody else answers. Through `talkback-public`, the named lines need a public service
+  deployed from this version (`scripts/deploy_public_api.sh`): an older one ignores `name` and shows them as "You:".
 
 ### 12.3b Answer clips (#80)
 
@@ -1414,11 +1448,9 @@ These are the real limitations of the current code. The full list of gaps, with 
    speakers, emotions and styles stay). Equation readings are English, so a non-English textbook reads the extracted
    formula text instead. Detection covers scripts plus the common words of Spanish, French, German, Italian,
    Portuguese, Dutch and Polish; any other Latin-script language is treated as English.
-4. **Moving a paper to Textbooks does not bring back its figures**. Equations, code listings and nested
-   sections are restored (section 3), figures are not. Uploading it as a textbook in the first place keeps them.
-5. **Hands-free with speakers can interrupt itself.** The barge-in thresholds were lowered (0.04 RMS,
+4. **Hands-free with speakers can interrupt itself.** The barge-in thresholds were lowered (0.04 RMS,
    echo ratio 1, section 10.4) so the reader can cut in easily. With laptop speakers instead of headphones, the
    character's own voice can then pass the gate and stop the answer. Use headphones, or push-to-talk.
-6. **Gemini quota can slow processing.** Vertex Gemini uses dynamic shared quota, so many books processed at once can
+5. **Gemini quota can slow processing.** Vertex Gemini uses dynamic shared quota, so many books processed at once can
    hit 429 errors. The pacer (section 17.2) backs off and retries, so books finish later rather than fail; a note that
    cannot be written after its retries is skipped and counted on the card.
