@@ -435,6 +435,7 @@ def test_final_checkpoint_that_never_lands_is_an_error(data_dir, monkeypatch):
     assert not ok and events[-1]["status"] == "error" and events[-1]["message"] == pipeline.FAILED
 
 
+@pytest.mark.skipif(os.name != "nt", reason="books.retry_permission only retries on Windows")
 def test_status_writes_retry_permission_errors(data_dir, monkeypatch):
     fails = [PermissionError()] * 2
     real = ingest_upload.Path.write_text

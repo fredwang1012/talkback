@@ -78,7 +78,10 @@ def test_enrich_through_the_public_api(served, data_dir):  # noqa: F811
     assert ok and indexer and indexed
     last = events[-1]
     assert last["status"] == "done" and last["progress"] == 1.0 and not last.get("degraded")
-    assert {e["stage"] for e in events} >= {"cast", "segment", "summaries", "index", "done"}
+    # "cast", "index" and "done" are reported by the client itself; "segment" and "summaries" are only seen when a
+    # poll lands during them, which a fast machine can miss
+    stages = {e["stage"] for e in events}
+    assert {"cast", "index", "done"} <= stages <= {"cast", "segment", "summaries", "index", "done"}
     book = saved(data_dir)
     assert [c.id for c in book.characters] == ["alice", "bob"] and book.summaries
     assert {s.speaker for p in book.paragraphs for s in p.segments} <= {"narrator", "alice", "bob"}
