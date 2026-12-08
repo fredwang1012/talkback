@@ -1,6 +1,6 @@
 import { saveCast, type AnimatedFace, type Assignment, type Book, type Cast, type Face, type Gender } from "../api";
 
-/** Voice presets the server knows (kept in step with backend/app/voices.py). */
+/** Voice presets the server knows (kept in step with backend/app/voiceface/voices.py). */
 export const PRESETS = ["chloe", "eleanor", "jake", "marcus", "nora", "oliver"];
 const FALLBACK_VOICE = "marcus";
 

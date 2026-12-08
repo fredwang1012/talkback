@@ -188,7 +188,7 @@ then hybrid BM25 + e5.
 ```mermaid
 flowchart TB
   ASGI["asgi.py<br/>PUBLIC_API ? public_api.app : main.app"]
-  MAIN["main.py + routes/ (FastAPI app, ~50 routes)<br/>deps.py: TokenBucket limits;<br/>processing.py: IngestGuard, background jobs, startup resume"]
+  MAIN["main.py + routes/ + voiceface/routes/ (FastAPI app, ~50 routes)<br/>deps.py, voiceface/deps.py: TokenBucket limits;<br/>processing.py: IngestGuard, background jobs, startup resume"]
   PAPI["public_api.py<br/>/api/public/* service"]
   ASGI --> MAIN
   ASGI --> PAPI
@@ -201,7 +201,7 @@ flowchart TB
     RL["ratelimit.py TokenBucket, client_ip<br/>uploadlimit.py UploadSizeLimit<br/>daily_count.py DailyCount"]
   end
 
-  subgraph VOICE["Voice and video"]
+  subgraph VOICE["Voice and video (voiceface/, except ttschunks.py and cast.py)"]
     BOSONC["boson.py BosonClient<br/>httpx, retries transient,<br/>never insufficient_quota"]
     TTSC["tts_cache.py<br/>sha256 key, align_timestamps"]
     TTSL["tts_lang.py ISO 639-3,<br/>timestamps: English only"]
@@ -334,7 +334,18 @@ flowchart TB
   ELLM --> USAGE
 ```
 
-### 3.1 Routes of the main app (`backend/app/routes/*.py`, mounted by `backend/app/main.py`)
+**The voice and face package (`backend/app/voiceface/`).** Everything that speaks or shows a face without needing a
+book lives in one package: the Boson client, the TTS cache and its text rules (`boson.py`, `tts_cache.py`,
+`textnorm.py`, `tts_lang.py`, `delivery.py`, `emotion.py`), the clip helpers (`mp3dur.py`, `mp4join.py`), the face and
+voice libraries (`faces.py`, `voices.py`), live faces (`live_avatar.py`), its own `deps.py` (the one Boson client,
+the rate limits of the calls that spend Boson credit, the rate key, the access gate) and its routes
+(`voiceface/routes/`: `speak`, `avatar`, `faces`, `voices`, `realtime`, `live`, `clip`). The package imports only
+itself and `app.config`, `app.users`, `app.ratelimit` and `app.usage`; book code imports the package, never the other
+way round (`tests/test_voiceface_boundary.py` fails if that changes). What needs a book or Gemini stays outside:
+`routes/tts.py` (read mode), `routes/book_avatars.py` (pre-rendered book clips), `routes/face_detect.py`,
+`ttschunks.py`, `voice_bake.py` and `cast.py`.
+
+### 3.1 Routes of the main app (`backend/app/routes/*.py` and `backend/app/voiceface/routes/*.py`, mounted by `backend/app/main.py`)
 
 Every route depends on `users.bind_identity`, which verifies the IAP JWT when `PER_USER=true`. The `require_access`
 dependency checks the `X-Talkback-Token` header against `TALKBACK_ACCESS_TOKEN`, but only when that variable is set.
@@ -915,7 +926,7 @@ flowchart TB
 | Spend caps | `enrich/spend.py`, `public_api.py` | configurable. Code defaults: 4 USD per book and 15 USD total for uploads; 1.5 / 10 / 2 / 2 USD on the public service (per book, total, per IP per day, answers per day). The hackathon deploy scripts lift all of them to 1000 USD (export lower values before deploying to restore them), so the project budget is the real guard there |
 | Kill switches | `budget-stop` function, closing `talkback-public` (remove the `allUsers` invoker), `UPLOAD_ENRICH=false`, `WEB_SEARCH=false`, `--no-iap` toggle | |
 
-Rate limits in `deps.py` (per account or per IP, per 60 s unless noted): token 10, tts 120 (cache misses only), clone 5,
+Rate limits in `deps.py` and `voiceface/deps.py` (per account or per IP, per 60 s unless noted): token 10, tts 120 (cache misses only), clone 5,
 answer 20, retrieve 30, upload 6, describe 12, avatar 12, face upload 10, face detect 12. The public service has its
 own buckets: enrich 1 per IP per hour, poll 120, answer 20, small 30, face 10 per hour, equation tickets 2 per hour,
 equation requests 60.
