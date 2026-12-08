@@ -9,8 +9,9 @@ import pytest
 
 from app import deps
 from app.voiceface import deps as vdeps
+from app.voiceface import deps as vdeps
 from app.voiceface import live_avatar
-from app.routes import live as live_routes
+from app.voiceface.routes import live as live_routes
 from app.voiceface.boson import BosonClient
 from app.config import settings
 from tests.test_api import env  # noqa: F401  (env is a fixture)
@@ -126,7 +127,7 @@ def test_parallel_starts_cannot_pass_the_cap(env, lk, monkeypatch):  # noqa: F81
         reqs = [live_routes.LiveAvatarStart(avatar_id="builtin_claire_v1") for _ in range(2)]
         owners = iter(["acct-a", "acct-b"])
         monkeypatch.setattr(live_routes, "_live_owner", lambda request: next(owners))
-        monkeypatch.setattr(deps, "rate_key", lambda request: "ip")
+        monkeypatch.setattr(vdeps, "rate_key", lambda request: "ip")
         return await asyncio.gather(*(live_routes.start_live_avatar(r, None) for r in reqs), return_exceptions=True)
 
     out = asyncio.run(both())
@@ -138,7 +139,7 @@ def test_one_account_starting_twice_at_once_gets_one_session(env, lk, monkeypatc
     import asyncio
 
     monkeypatch.setattr(live_routes, "_live_owner", lambda request: "acct-a")
-    monkeypatch.setattr(deps, "rate_key", lambda request: "ip")
+    monkeypatch.setattr(vdeps, "rate_key", lambda request: "ip")
 
     async def both():
         reqs = [live_routes.LiveAvatarStart(avatar_id="builtin_claire_v1") for _ in range(2)]

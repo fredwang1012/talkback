@@ -1,4 +1,4 @@
-"""Avatars: pre-rendered book clips and lip-sync renders (clip and stream)."""
+"""Lip-sync renders of one answer sentence: the whole clip, or streamed as it is made."""
 import asyncio
 import base64
 import hashlib
@@ -9,40 +9,17 @@ from contextlib import AsyncExitStack
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from .. import books, deps, users
-from ..voiceface import deps as vdeps
-from ..voiceface import faces, voices
-from ..voiceface.boson import BosonError
-from ..config import settings
-from ..voiceface.mp3dur import mp3_seconds
+from .. import deps
+from .. import faces, voices
+from ..boson import BosonError
+from ...config import settings
+from ..mp3dur import mp3_seconds
 
 
 router = APIRouter()
-
-
-def _avatar_dir(book_id: str) -> Path:
-    return settings.data_dir / "cache" / "avatar" / book_id
-
-
-def _guard_avatar_book(book_id: str) -> None:
-    """Book clips live in cache/avatar/<book id>, next to the shared lip-sync folder "talk". With PER_USER only real,
-    visible books get that far, so no book id can reach another account's clips through a reserved folder name."""
-    users.guard_book(book_id)
-    if settings.per_user and (book_id in ("talk", "books") or books.load_book(book_id) is None):
-        raise HTTPException(404, "Book not found")
-
-
-@router.get("/api/avatars/{book_id}")
-def list_avatars(book_id: str):
-    """Chunk ids that have a pre-rendered avatar clip, so the reader only asks for clips that exist."""
-    if not deps._SAFE_NAME.match(book_id):
-        raise HTTPException(404, "Book not found")
-    _guard_avatar_book(book_id)
-    d = _avatar_dir(book_id)
-    return sorted(p.stem for p in d.glob("*.mp4")) if d.is_dir() else []
 
 
 _TTS_URL = re.compile(r"^/media/tts/([0-9a-f]{64})\.mp3$")
@@ -115,21 +92,21 @@ async def lipsync(req: LipSyncRequest, request: Request):
     cached by audio key, so the same sentence never renders twice.
     """
     audio, face, key = _lipsync_inputs(req)
-    clip = vdeps._lipsync_dir() / f"{key}.mp4"
+    clip = deps._lipsync_dir() / f"{key}.mp4"
     await _acquire_avatar_key(key)
     try:
         if not clip.is_file():
-            if not vdeps.avatar_bucket.allow(deps.rate_key(request)):
+            if not deps.avatar_bucket.allow(deps.rate_key(request)):
                 raise HTTPException(429, "Too many lip-sync renders; wait a moment.")
             data = audio.read_bytes()
             try:
-                vid = await vdeps.boson.create_video(base64.b64encode(face.read_bytes()).decode(), base64.b64encode(data).decode(),
+                vid = await deps.boson.create_video(base64.b64encode(face.read_bytes()).decode(), base64.b64encode(data).decode(),
                                                image_mime=faces.FACE_EXTS[face.suffix.lstrip(".").lower()],
                                                seconds=mp3_seconds(data))
-                await vdeps.boson.wait_video(vid, interval=1, timeout=120)
-                video = await vdeps.boson.download_video(vid)
+                await deps.boson.wait_video(vid, interval=1, timeout=120)
+                video = await deps.boson.download_video(vid)
             except (BosonError, RuntimeError) as e:
-                raise vdeps.boson_http_error(e)
+                raise deps.boson_http_error(e)
             clip.parent.mkdir(parents=True, exist_ok=True)
             tmp = clip.with_name(f"{clip.stem}.{secrets.token_hex(6)}.tmp")
             tmp.write_bytes(video)
@@ -151,7 +128,7 @@ async def lipsync_stream(req: LipSyncRequest, request: Request):
     bytes are forwarded as they arrive and teed to a temp file that joins the cache only if the stream completes.
     """
     audio, face, key = _lipsync_inputs(req)
-    clip = vdeps._lipsync_dir() / f"{key}.mp4"
+    clip = deps._lipsync_dir() / f"{key}.mp4"
     if clip.is_file():
         return {"video_url": f"/media/avatar/{clip.name}"}
     await _acquire_avatar_key(key)
@@ -160,17 +137,17 @@ async def lipsync_stream(req: LipSyncRequest, request: Request):
     try:
         if clip.is_file():  # another request finished it while we waited
             return {"video_url": f"/media/avatar/{clip.name}"}
-        if not vdeps.avatar_bucket.allow(deps.rate_key(request)):
+        if not deps.avatar_bucket.allow(deps.rate_key(request)):
             raise HTTPException(429, "Too many lip-sync renders; wait a moment.")
         data = audio.read_bytes()
         started = time.monotonic()
         try:
             async with asyncio.timeout(STREAM_MAX_SECONDS):
-                _vid, chunks = await stack.enter_async_context(vdeps.boson.stream_video(
+                _vid, chunks = await stack.enter_async_context(deps.boson.stream_video(
                     base64.b64encode(face.read_bytes()).decode(), base64.b64encode(data).decode(),
                     image_mime=faces.FACE_EXTS[face.suffix.lstrip(".").lower()], seconds=mp3_seconds(data)))
         except (BosonError, RuntimeError) as e:
-            raise vdeps.boson_http_error(e)
+            raise deps.boson_http_error(e)
         except TimeoutError:
             raise HTTPException(504, "Boson took too long to start the avatar stream.")
 
@@ -215,14 +192,3 @@ async def lipsync_stream(req: LipSyncRequest, request: Request):
         if not handed_off:
             await stack.aclose()
             _release_avatar_key(key)
-
-
-@router.get("/api/avatar/{chunk_id}")
-def avatar(chunk_id: str, book: str):
-    if not (deps._SAFE_NAME.match(chunk_id) and deps._SAFE_NAME.match(book)):
-        raise HTTPException(404, "No avatar clip")
-    _guard_avatar_book(book)
-    path = _avatar_dir(book) / f"{chunk_id}.mp4"
-    if not path.is_file():
-        raise HTTPException(404, "No avatar clip for this line")
-    return FileResponse(path, media_type="video/mp4")

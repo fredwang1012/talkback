@@ -11,6 +11,7 @@ from google.auth import crypt, jwt
 
 from app import deps, indexes, main, users
 from app.voiceface import deps as vdeps
+from app.voiceface import deps as vdeps
 from app.voiceface import faces, voices
 from app.config import settings
 from app.ratelimit import TokenBucket
@@ -215,9 +216,9 @@ def test_per_user_rate_key(pu):
     from starlette.requests import Request
     req = Request({"type": "http", "headers": [(users.IAP_HEADER.encode(), token(ALICE).encode())],
                    "client": ("1.2.3.4", 1)})
-    assert deps.rate_key(req) == f"user:{users.ns_for(ALICE)}"
+    assert vdeps.rate_key(req) == f"user:{users.ns_for(ALICE)}"
     anon = Request({"type": "http", "headers": [], "client": ("1.2.3.4", 1)})
-    assert deps.rate_key(anon) == "1.2.3.4"
+    assert vdeps.rate_key(anon) == "1.2.3.4"
 
 
 # ---- voices and faces ----

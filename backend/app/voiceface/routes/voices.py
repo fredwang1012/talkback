@@ -7,10 +7,10 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from .. import deps, users
-from ..voiceface import deps as vdeps
-from ..voiceface import faces, voices
-from ..voiceface.boson import BosonError
+from ... import users
+from .. import deps
+from .. import faces, voices
+from ..boson import BosonError
 
 
 router = APIRouter()
@@ -22,7 +22,7 @@ async def clone_voice(request: Request, audio: UploadFile = File(...), transcrip
                       face: UploadFile | None = File(None), face_id: str | None = Form(None, max_length=80)):
     """Clone a voice. `face` (an image) stores a new face bound to it; `face_id` (#113) links an existing face of the
     caller's library instead, with no copy: deleting the voice later only drops that link."""
-    if not vdeps.clone_bucket.allow(deps.rate_key(request)):
+    if not deps.clone_bucket.allow(deps.rate_key(request)):
         raise HTTPException(429, "Too many voice uploads; wait a moment.")
     data = await audio.read(voices.MAX_BYTES + 1)  # bounded read: never buffer an unbounded upload
     image = await face.read(faces.MAX_FACE_BYTES + 1) if face is not None else None
@@ -35,9 +35,9 @@ async def clone_voice(request: Request, audio: UploadFile = File(...), transcrip
     except (voices.VoiceInputError, faces.FaceInputError) as e:
         raise HTTPException(400, str(e))
     try:
-        voice_id = await vdeps.boson.create_voice(base64.b64encode(data).decode(), transcript, description=name)
+        voice_id = await deps.boson.create_voice(base64.b64encode(data).decode(), transcript, description=name)
     except (BosonError, RuntimeError) as e:
-        raise vdeps.boson_http_error(e)
+        raise deps.boson_http_error(e)
     voices.save_voice(name, voice_id)
     face_url = None
     if image is not None:
@@ -57,7 +57,7 @@ _VOICE_ID = re.compile(r"^[A-Za-z0-9_.:-]{1,200}$")
 async def preview_voice(request: Request, audio: UploadFile = File(...), transcript: str = Form(..., max_length=2000),
                         consent: str = Form("false")):
     """Hear a recording as a voice before saving it: one-off cloning (ref_audio), nothing is stored at Boson."""
-    if not vdeps.clone_bucket.allow(deps.rate_key(request)):
+    if not deps.clone_bucket.allow(deps.rate_key(request)):
         raise HTTPException(429, "Too many voice previews; wait a moment.")
     data = await audio.read(voices.MAX_BYTES + 1)
     try:
@@ -65,9 +65,9 @@ async def preview_voice(request: Request, audio: UploadFile = File(...), transcr
     except voices.VoiceInputError as e:
         raise HTTPException(400, str(e))
     try:
-        mp3 = await vdeps.boson.preview_voice(base64.b64encode(data).decode(), transcript, voices.PREVIEW_TEXT)
+        mp3 = await deps.boson.preview_voice(base64.b64encode(data).decode(), transcript, voices.PREVIEW_TEXT)
     except (BosonError, RuntimeError) as e:
-        raise vdeps.boson_http_error(e)
+        raise deps.boson_http_error(e)
     return Response(content=mp3, media_type="audio/mpeg")
 
 
@@ -77,9 +77,9 @@ async def account_voices():
     if not voices.can_see_account_voices():
         raise HTTPException(404, "Not found")
     try:
-        found = await vdeps.boson.list_voices()
+        found = await deps.boson.list_voices()
     except (BosonError, RuntimeError) as e:
-        raise vdeps.boson_http_error(e)
+        raise deps.boson_http_error(e)
     saved = set(voices.load_voices().values())
     return [v for v in found if v["id"] not in saved]
 
@@ -97,9 +97,9 @@ async def import_voice(req: ImportVoiceRequest):
     if not _VOICE_ID.match(req.voice_id):
         raise HTTPException(400, "Bad voice id")
     try:
-        found = await vdeps.boson.list_voices()
+        found = await deps.boson.list_voices()
     except (BosonError, RuntimeError) as e:
-        raise vdeps.boson_http_error(e)
+        raise deps.boson_http_error(e)
     if req.voice_id not in {v["id"] for v in found}:
         raise HTTPException(404, "That voice is not on this Boson account.")
     voices.save_voice(req.name.strip(), req.voice_id)
@@ -117,9 +117,9 @@ async def delete_voice(voice_id: str):
     if not _VOICE_ID.match(voice_id) or not voices.is_cloned_voice(voice_id):   # this account's own list only
         raise HTTPException(404, "Voice not found")
     try:
-        await vdeps.boson.delete_voice(voice_id)   # False (404) = already gone at Boson: carry on
+        await deps.boson.delete_voice(voice_id)   # False (404) = already gone at Boson: carry on
     except (BosonError, RuntimeError) as e:
-        raise vdeps.boson_http_error(e)            # local data stays, so the delete can be retried
+        raise deps.boson_http_error(e)            # local data stays, so the delete can be retried
     face_ids = await asyncio.to_thread(faces.unlink_voice, voice_id)   # faces stay; they only lose the voice link
     await asyncio.to_thread(faces.delete_legacy_voice_files, voice_id)
     voices.remove_voice(voice_id)

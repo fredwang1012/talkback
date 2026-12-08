@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from app import main
 from app.voiceface import deps as vdeps
 from app.voiceface import faces, voices
-from app.routes import avatar as avatar_routes
+from app.voiceface.routes import avatar as avatar_routes
 from app.voiceface.boson import BosonClient
 from app.config import settings
 from app.ratelimit import TokenBucket

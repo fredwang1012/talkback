@@ -3,10 +3,10 @@ import asyncio
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 
-from .. import deps, face_detect, users
-from ..voiceface import deps as vdeps
-from ..voiceface import faces
-from ..voiceface.boson import BosonError
+from ... import users
+from .. import deps
+from .. import faces
+from ..boson import BosonError
 
 
 router = APIRouter()
@@ -23,29 +23,13 @@ def _safe_face_id(face_id: str) -> str:
 
 @router.post("/api/faces", dependencies=[Depends(deps.require_access)])
 async def upload_face(request: Request, image: UploadFile = File(...), name: str = Form(..., max_length=60)):
-    if not vdeps.face_bucket.allow(deps.rate_key(request)):
+    if not deps.face_bucket.allow(deps.rate_key(request)):
         raise HTTPException(429, "Too many face uploads; wait a moment.")
     data = await image.read(faces.MAX_FACE_BYTES + 1)  # bounded read
     try:
         return faces.create_face(data, name)
     except faces.FaceInputError as e:
         raise HTTPException(400, str(e))
-
-
-@router.post("/api/faces/detect", dependencies=[Depends(deps.require_access)])
-async def detect_face(request: Request, image: UploadFile = File(...)):
-    """The main face's box ({x, y, w, h} as fractions, or null) for the head-and-shoulders crop (#109). Nothing is
-    stored. Guarded like /api/books/describe: accounts only under PER_USER, a per-caller bucket here, and a global
-    bucket, daily cap and budget reservation in face_detect."""
-    users.require_account("Sign in to add faces.")
-    if not deps.face_detect_bucket.allow(deps.rate_key(request)):
-        raise HTTPException(429, "Too many photos at once; place the square yourself.")
-    data = await image.read(faces.MAX_FACE_BYTES + 1)  # bounded read
-    try:
-        ext = faces.validate_image(data)
-    except faces.FaceInputError as e:
-        raise HTTPException(400, str(e))
-    return {"face": await face_detect.detect(data, ext)}
 
 
 @router.get("/api/faces", dependencies=[Depends(deps.require_access)])
@@ -89,12 +73,12 @@ async def animate_face(face_id: str, request: Request):
             if not faces.face_exists(face_id):  # deleted while we waited
                 raise HTTPException(404, "Face not found")
             if faces.needs_animation(face_id):
-                if not vdeps.avatar_bucket.allow(deps.rate_key(request)):
+                if not deps.avatar_bucket.allow(deps.rate_key(request)):
                     raise HTTPException(429, "Too many avatar renders; wait a moment.")
                 try:
-                    face = await faces.animate(vdeps.boson, face_id)
+                    face = await faces.animate(deps.boson, face_id)
                 except (BosonError, RuntimeError) as e:
-                    raise vdeps.boson_http_error(e)
+                    raise deps.boson_http_error(e)
                 return {**face, "animated": True, "approx_cost_usd": faces.APPROX_ANIMATE_COST_USD}
             return {**faces.get_face(face_id), "animated": False, "approx_cost_usd": 0}
     finally:

@@ -20,12 +20,12 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from .. import deps, users
-from ..voiceface import deps as vdeps
-from ..voiceface import mp4join
-from ..voiceface.mp3dur import mp3_seconds
+from ... import users
+from .. import deps
+from .. import mp4join
+from ..mp3dur import mp3_seconds
 from .avatar import LipSyncRequest, _TTS_URL, _lipsync_inputs
-from ..config import settings
+from ...config import settings
 
 router = APIRouter()
 
@@ -79,7 +79,7 @@ def _faced(sentences: list[ClipSentence]) -> bytes:
     clips = []
     for s in sentences:
         _audio, _face, key = _lipsync_inputs(LipSyncRequest(audio_url=s.audio_url, voice=s.voice, face_id=s.face_id))
-        clips.append(vdeps._lipsync_dir() / f"{key}.mp4")
+        clips.append(deps._lipsync_dir() / f"{key}.mp4")
     missing = sum(not c.is_file() for c in clips)
     if missing:
         raise HTTPException(409, f"{missing} of {len(clips)} sentence videos of this answer were never made.")
@@ -126,7 +126,7 @@ async def answer_clip(req: ClipRequest, request: Request):
     # turned away (bad input above, or busy) spends no rate-limit token: only one that gets to work does.
     if not _joins.acquire(blocking=False):
         raise HTTPException(429, "Busy making other clips; try again in a moment.")
-    if not vdeps.clip_bucket.allow(deps.rate_key(request)):
+    if not deps.clip_bucket.allow(deps.rate_key(request)):
         _joins.release()
         raise HTTPException(429, "Too many clip downloads; wait a moment.")
     try:

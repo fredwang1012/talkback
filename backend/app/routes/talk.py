@@ -7,13 +7,12 @@ from functools import lru_cache
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 
 from .. import books, deps, indexes, multilingual, public_client, retrieval, users, websearch
 from ..voiceface import deps as vdeps
-from ..voiceface import emotion, tts_cache, tts_lang, voices
+from ..voiceface import emotion
 from ..retrieval import DEFAULT_K, REALTIME_K, REALTIME_MAX_PASSAGE_CHARS
-from ..voiceface.boson import BosonError
 from ..personas import build_answer_prompt, realtime_instructions
 from ..schema import Book, ChatTurn
 
@@ -58,9 +57,9 @@ def _resolve_talk(book_id: str, speaker_id: str, reader_para: int, spoilers: boo
     return book, speaker, reader_para
 
 
-@router.post("/api/retrieve", dependencies=[Depends(deps.require_access)])
+@router.post("/api/retrieve", dependencies=[Depends(vdeps.require_access)])
 async def retrieve(req: RetrieveRequest, request: Request):
-    if not deps.retrieve_bucket.allow(deps.rate_key(request)):
+    if not deps.retrieve_bucket.allow(vdeps.rate_key(request)):
         raise HTTPException(429, "Too many lookups; wait a moment.")
     book, speaker, reader_para = _resolve_talk(req.book_id, req.speaker_id, req.reader_para, req.spoilers)
     # an English book: a question in another language is searched in English; a book in another language (#117): in its own
@@ -90,9 +89,9 @@ def _line(obj: dict) -> str:
     return json.dumps(obj, ensure_ascii=False) + "\n"
 
 
-@router.post("/api/answer", dependencies=[Depends(deps.require_access)])
+@router.post("/api/answer", dependencies=[Depends(vdeps.require_access)])
 async def answer(req: RetrieveRequest, request: Request):
-    if not deps.answer_bucket.allow(deps.rate_key(request)):
+    if not deps.answer_bucket.allow(vdeps.rate_key(request)):
         raise HTTPException(429, "Too many questions; wait a moment.")
     book, speaker, reader_para = _resolve_talk(req.book_id, req.speaker_id, req.reader_para, req.spoilers)
     t0 = time.monotonic()
@@ -158,35 +157,3 @@ async def _public_answer_stream(book: Book, speaker, req: RetrieveRequest, out: 
         yield _line(event)
     yield _line({"type": "done", "passages": len(out["passages"]), "retrieve_ms": retrieve_ms,
                  "first_sentence_ms": first_ms if first_ms is not None else 0})
-
-
-class SpeakRequest(BaseModel):
-    text: str = Field(min_length=1, max_length=400)
-    voice: str
-    emotion: str | None = Field(default=None, max_length=40)  # an answer sentence's feeling (#14); unknown is ignored
-    language: str | None = Field(default=None, max_length=3)  # ISO 639-3 of the sentence (#135); None / 'eng' = English
-
-    @field_validator("language")
-    @classmethod
-    def _documented_language(cls, v):
-        if v is not None and not tts_lang.valid(v):
-            raise ValueError("language must be an ISO 639-3 code of a language Higgs TTS supports")
-        return v
-
-
-@router.post("/api/speak", dependencies=[Depends(deps.require_access)])
-async def speak(req: SpeakRequest, request: Request):
-    if not voices.is_known_voice(req.voice):
-        raise HTTPException(400, f"Unknown voice '{req.voice}'.")
-    text = emotion.strip_tags(req.text)   # answer / recap text: it never carries its own Boson tags
-    if not text:
-        raise HTTPException(400, "Nothing to say.")
-    tts_text = emotion.tts_input(text, emotion.valid(req.emotion))
-    lang = None if tts_lang.is_english(req.language) else req.language
-    if not tts_cache.is_cached(tts_text, req.voice, *([lang] if lang else [])) and not vdeps.tts_bucket.allow(deps.rate_key(request)):
-        raise HTTPException(429, "Too many new audio requests; wait a moment.")
-    try:
-        out = await tts_cache.get_or_create(vdeps.boson, tts_text, req.voice, text, **({"language": lang} if lang else {}))
-    except (BosonError, RuntimeError) as e:
-        raise vdeps.boson_http_error(e)
-    return {"voice": req.voice, **out}

@@ -15,7 +15,7 @@ MOVED = ["boson", "tts_cache", "textnorm", "tts_lang", "delivery", "emotion", "m
          "live_avatar"]
 MOVED_ROUTES = ["voices", "realtime", "live", "clip", "avatar", "faces"]
 MOVED_DEPS = ["boson", "token_bucket", "tts_bucket", "clone_bucket", "avatar_bucket", "clip_bucket",
-              "live_avatar_bucket", "face_bucket"]
+              "live_avatar_bucket", "face_bucket", "boson_http_error", "rate_key", "require_access", "_SAFE_NAME"]
 
 _PROBE = """
 import importlib, json, sys
@@ -59,7 +59,7 @@ def test_old_paths_are_gone():
 
 
 def test_one_boson_client():
-    """The Boson client and the voice rate limits live only in voiceface.deps: a copy on app.deps would be a second
-    instance that a test (or a route) could use by mistake."""
+    """The Boson client, the voice rate limits, the rate key and the access gate live only in voiceface.deps: a copy
+    or re-export on app.deps would be a second place to patch, and a patch there would not reach the voice routes."""
     from app import deps
     assert [n for n in MOVED_DEPS if hasattr(deps, n)] == []

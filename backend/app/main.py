@@ -9,7 +9,8 @@ from starlette.datastructures import Headers
 from . import books, gemini, indexes, processing, users
 from .voiceface import deps as vdeps
 from .config import settings
-from .routes import avatar, cast, clip, faces, health, library, live, realtime, talk, tts, uploads, voices
+from .routes import book_avatars, cast, face_detect, health, library, talk, tts, uploads
+from .voiceface.routes import avatar, clip, faces, live, realtime, speak, voices
 from .uploadlimit import UploadSizeLimit
 
 
@@ -103,7 +104,8 @@ app.mount("/portraits", PortraitFiles(directory=settings.data_dir / "portraits",
 
 # The routes, in the order they were registered when they all lived here (FastAPI matches in order:
 # /api/voices/account before /api/voices/{voice_id}); the frontend mount below stays last.
-for _routes in (health, library, realtime, tts, talk, uploads, avatar, voices, live, faces, cast, clip):
+for _routes in (health, library, realtime, tts, talk, speak, uploads, book_avatars, avatar, voices, live, faces,
+                face_detect, cast, clip):
     app.include_router(_routes.router)
 
 

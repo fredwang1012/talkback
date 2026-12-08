@@ -1,11 +1,10 @@
 """Shared by the book routers: their token buckets, the answer backend and the served book bodies (one instance of
 each, so a test patching deps.<name> reaches every route). The Boson client and the voice and face rate limits live
-in voiceface.deps; the rate key and the access gate are defined there too and re-exported here."""
+in voiceface.deps, with the rate key and the access gate: read those there (one place to patch)."""
 from . import public_client
 from .config import settings
 from .ratelimit import TokenBucket
 from .schema import Book
-from .voiceface.deps import _SAFE_NAME, rate_key, require_access  # noqa: F401  (re-exported for the book routes)
 
 answer_bucket = TokenBucket(capacity=20, per_seconds=60)  # every /api/answer call spends Gemini credit
 retrieve_bucket = TokenBucket(capacity=30, per_seconds=60)  # vertex retrieval spends embedding + search credit

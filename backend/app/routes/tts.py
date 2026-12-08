@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from .. import booklang, books, cast, deps, translate, users
 from ..voiceface import deps as vdeps
+from ..voiceface import deps as vdeps
 from ..voiceface import tts_cache, tts_lang, voices
 from ..voiceface.delivery import apply_speed
 from ..voiceface.boson import BosonError
@@ -40,7 +41,7 @@ def _chunk_voice_and_text(book: Book, c, voice_override: str | None) -> tuple[st
     return voice, tts_text
 
 
-@router.post("/api/tts", dependencies=[Depends(deps.require_access)])
+@router.post("/api/tts", dependencies=[Depends(vdeps.require_access)])
 async def tts(req: TtsRequest, request: Request):
     users.guard_book(req.book_id)
     book = books.load_book(req.book_id)
@@ -58,7 +59,7 @@ async def tts(req: TtsRequest, request: Request):
                 cached = tts_cache.is_cached(tts_text, voice, **extra)
                 if req.cached_only and not cached:
                     raise HTTPException(409, "This line is not pre-rendered yet. Run preprocess/prerender_tts.py before the demo.")
-                if not cached and not vdeps.tts_bucket.allow(deps.rate_key(request)):
+                if not cached and not vdeps.tts_bucket.allow(vdeps.rate_key(request)):
                     raise HTTPException(429, "Too many new audio requests; wait a moment.")
                 try:
                     out = await tts_cache.get_or_create(vdeps.boson, tts_text, voice, p.text[c.char_start:c.char_end],
@@ -110,7 +111,7 @@ async def _pieces(book: Book, p, lang: str, request: Request) -> list[str]:
     if p.kind in translate.UNTRANSLATED_KINDS or not p.tts_chunks:
         raise HTTPException(400, "This paragraph is not translated (code or equation).")
     path = translate.cache_path(book.id, lang, p.idx)
-    if not path.exists() and not deps.translate_bucket.allow(deps.rate_key(request)):
+    if not path.exists() and not deps.translate_bucket.allow(vdeps.rate_key(request)):
         raise HTTPException(429, "Too many new translations; wait a moment.")
     try:
         pieces, _ = await translate.paragraph_pieces(book, p, lang)
@@ -124,7 +125,7 @@ async def _pieces(book: Book, p, lang: str, request: Request) -> list[str]:
     return pieces
 
 
-@router.post("/api/translate", dependencies=[Depends(deps.require_access)])
+@router.post("/api/translate", dependencies=[Depends(vdeps.require_access)])
 async def translate_paragraph(req: TranslateRequest, request: Request):
     """One paragraph in the reader's second language: a translated piece per TTS chunk (lazy, cached per book +
     paragraph + language). Only paragraphs the reader is about to read are asked for, never the whole book."""
@@ -136,7 +137,7 @@ async def translate_paragraph(req: TranslateRequest, request: Request):
     return {"para": p.idx, "language": req.language, "chunk_ids": [c.id for c in p.tts_chunks], "pieces": pieces}
 
 
-@router.post("/api/tts/translated", dependencies=[Depends(deps.require_access)])
+@router.post("/api/tts/translated", dependencies=[Depends(vdeps.require_access)])
 async def tts_translated(req: TranslatedTtsRequest, request: Request):
     """A chunk's translation read aloud in the chunk's own voice and delivery tags (sfx dropped), with Boson's
     `language`; no word timestamps (the whole piece is highlighted). A piece over MAX_CHARS is voiced in parts and
@@ -154,7 +155,7 @@ async def tts_translated(req: TranslatedTtsRequest, request: Request):
             cached = tts_cache.all_cached(inputs, voice, req.language)
             if req.cached_only and not cached:
                 raise HTTPException(409, "This translation is not pre-rendered.")
-            if not cached and not vdeps.tts_bucket.allow(deps.rate_key(request)):
+            if not cached and not vdeps.tts_bucket.allow(vdeps.rate_key(request)):
                 raise HTTPException(429, "Too many new audio requests; wait a moment.")
             try:
                 out = await tts_cache.get_or_create_joined(vdeps.boson, inputs, voice, piece, language=req.language)
