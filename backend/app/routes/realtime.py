@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from .. import deps
 from ..boson import BosonError
-from ..gcp import usage
+from .. import usage
 
 
 router = APIRouter()

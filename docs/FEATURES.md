@@ -272,7 +272,7 @@ Same image with `PUBLIC_API=true` (entry `app.asgi:app`), Cloud Run service `tal
 | D5 | Public service deploy | Builds if needed, deploys closed (`--no-allow-unauthenticated`) and prints the URL | — | works | [scripts/deploy_public_api.sh] |
 | D6 | Secrets | Boson key (and the legacy access token) live in Secret Manager | **Secret Manager** | works | [deploy_cloudrun.sh] |
 | D7 | Budget hard stop | A $50 budget triggers Pub/Sub, and a Cloud Run function unlinks billing at 100% | Budgets, Pub/Sub, Cloud Functions | works | [infra/budget_stop/main.py] |
-| D8 | Usage logging | Every paid call is logged (Gemini, embeddings, Claude, Boson), to Cloud Logging when deployed. `scripts/usage.py` prints a spend report | — | works | [be/gcp/usage.py, scripts/usage.py] |
+| D8 | Usage logging | Every paid call is logged (Gemini, embeddings, Claude, Boson), to Cloud Logging when deployed. `scripts/usage.py` prints a spend report | — | works | [be/usage.py, scripts/usage.py] |
 | D9 | Startup warm-up | Health check. Rechunk upgrades, series reconciliation, enrichment resume and failed re-index all start at boot | — | works | [main.py lifespan, /api/health] |
 
 ## 13. Developer experience

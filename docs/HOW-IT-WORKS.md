@@ -1327,7 +1327,7 @@ answers"). Answers, translation and face detection stay on `GEMINI_MODEL` (2.5 F
  (every 25 calls, and after every call once past 75 % of a cap, so a crash cannot lose spend and let a resume overshoot).
   Prices are the code's estimates (`enrich/llm.py PRICES`: Gemini $0.30 in / $2.50 out per 1M tokens for every Gemini
   model; Claude Haiku/Sonnet figures).
-- **Usage log**: `gcp/usage.record` appends every billable call (TTS chars, Realtime sessions, avatar seconds, clones,
+- **Usage log**: `usage.record` appends every billable call (TTS chars, Realtime sessions, avatar seconds, clones,
   LLM tokens with grounded flag, embedding chars) to `data/cache/usage.jsonl` and to the log (Cloud Run:
   `USAGE_LOG_FILE=false`, Cloud Logging only). `scripts/usage.py` turns it into a per-provider spend report (with
   `--gcp-budget` etc.).

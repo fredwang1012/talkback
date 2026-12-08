@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from app.config import settings
-from app.gcp import usage
+from app import usage
 from app.gcp.embed import GeminiEmbedder
 from app.gcp.llm import GeminiAnswerer
 

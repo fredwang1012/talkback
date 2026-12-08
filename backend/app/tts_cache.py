@@ -9,7 +9,7 @@ from pathlib import Path
 from .boson import BosonClient
 from .config import settings
 from .delivery import strip_tag_residue
-from .gcp import usage
+from . import usage
 from . import tts_lang
 from .textnorm import normalize_for_tts
 

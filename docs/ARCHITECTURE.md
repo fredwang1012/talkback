@@ -232,7 +232,7 @@ flowchart TB
     VIDX["gcp/vertex_index.py VertexIndex<br/>post-filter"]
     GIDX["gcp/indexing.py index_book"]
     AUTH["gcp/auth.py ADC token"]
-    USAGE["gcp/usage.py usage.record"]
+    USAGE["usage.py usage.record"]
   end
 
   subgraph ING["Upload ingest"]

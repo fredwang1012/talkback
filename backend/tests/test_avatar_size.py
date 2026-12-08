@@ -78,7 +78,7 @@ def _usage_script():
 
 
 def test_usage_records_the_size_and_the_script_prices_it(tmp_path, monkeypatch):
-    from app.gcp import usage
+    from app import usage
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     monkeypatch.setattr(usage, "_offload", False)
     monkeypatch.setattr(settings, "boson_api_key", "k" * 20)

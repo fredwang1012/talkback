@@ -129,7 +129,7 @@ async def translate(text: str, language: str | None = None) -> str:
         raise Unavailable("no Gemini (GCP_PROJECT or GEMINI_API_KEY)")
     from google.genai import types
 
-    from .gcp import usage
+    from . import usage
     global _client
     if _client is None:
         _client = gemini.client()

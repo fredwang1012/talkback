@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from app.config import settings
-from app.gcp import usage
+from app import usage
 
 REAL_DATA_DIR = Path(settings.data_dir).resolve()
 
