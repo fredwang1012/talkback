@@ -6,7 +6,8 @@ import json
 import httpx
 import pytest
 
-from app import booklang, deps, multilingual, personas, retrieval
+from app import booklang, multilingual, personas, retrieval
+from app.voiceface import deps as vdeps
 from app.voiceface import tts_cache
 from app.voiceface.boson import BosonClient
 from app.enrich import cast as cast_mod
@@ -430,7 +431,7 @@ def speech_requests(env, monkeypatch, tmp_path):
         if body.get("timestamps"):
             return httpx.Response(200, json={"audio": "TVAz", "timestamps": [{"word": "It", "start": 0, "end": 0.2}]})
         return httpx.Response(200, content=b"MP3BYTES")
-    monkeypatch.setattr(deps, "boson", BosonClient(transport=httpx.MockTransport(handler)))
+    monkeypatch.setattr(vdeps, "boson", BosonClient(transport=httpx.MockTransport(handler)))
     book = book_in("spa", [SPANISH])
     rechunk_book(book)
     d = tmp_path / "books" / "es"

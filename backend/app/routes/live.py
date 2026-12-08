@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from .. import deps, users
+from ..voiceface import deps as vdeps
 from ..voiceface import live_avatar
 from ..voiceface.boson import BosonError
 from ..config import settings
@@ -33,7 +34,7 @@ async def live_avatar_info():
     if not settings.live_avatar_enabled:
         return {"enabled": False, "avatars": []}
     try:
-        found = await deps.boson.list_avatars()
+        found = await vdeps.boson.list_avatars()
     except (BosonError, RuntimeError):
         return {"enabled": False, "avatars": []}
     return {"enabled": True, "avatars": [{"id": a["avatar_id"], "name": str(a.get("name") or a["avatar_id"])} for a in found]}
@@ -49,14 +50,14 @@ async def start_live_avatar(req: LiveAvatarStart, request: Request):
     One session per account (an older one is released first). 503 `live_unavailable` means: keep the clips."""
     if not settings.live_avatar_enabled:
         raise HTTPException(404, "Live faces are not set up here.")
-    if not deps.live_avatar_bucket.allow(deps.rate_key(request)):
+    if not vdeps.live_avatar_bucket.allow(deps.rate_key(request)):
         raise HTTPException(429, "Too many live face starts; wait a moment.")
     owner = _live_owner(request)
     for old in live_avatar.held_by(owner):   # one per account: an older one is released first
         if old.id.startswith(live_avatar.PENDING):
             raise HTTPException(409, "A live face is already starting.")
         try:
-            await deps.boson.release_avatar_session(old.id)
+            await vdeps.boson.release_avatar_session(old.id)
         except (BosonError, RuntimeError):
             logging.getLogger("app.main").warning("live avatar: could not release an older session")
             continue   # still held: it keeps counting until it expires
@@ -71,18 +72,18 @@ async def start_live_avatar(req: LiveAvatarStart, request: Request):
         slot = live_avatar.reserve(owner)
     plan = live_avatar.plan(owner, req.avatar_id)
     try:
-        made = await deps.boson.create_avatar_session(plan["body"])
+        made = await vdeps.boson.create_avatar_session(plan["body"])
     except BosonError as e:
         live_avatar.pop(slot, owner)
         if e.status in (429, 503) and e.type != "insufficient_quota":
             raise HTTPException(503, detail={"code": "live_unavailable", "message": "Live faces are busy; using clips."})
         if e.status == 404:
             raise HTTPException(404, "That face is not available for live sessions.")
-        raise deps.boson_http_error(e)
+        raise vdeps.boson_http_error(e)
     except BaseException as e:
         live_avatar.pop(slot, owner)
         if isinstance(e, RuntimeError):
-            raise deps.boson_http_error(e)
+            raise vdeps.boson_http_error(e)
         raise
     live_avatar.pop(slot, owner)
     live_avatar.add(live_avatar.Session(made["id"], owner, plan["room"], req.avatar_id))
@@ -98,7 +99,7 @@ async def _drop_ended_live_sessions() -> None:
         if s.id.startswith(live_avatar.PENDING):
             continue
         try:
-            status = await deps.boson.get_avatar_session(s.id)
+            status = await vdeps.boson.get_avatar_session(s.id)
         except (BosonError, RuntimeError):
             continue
         if status in ("terminated", "gone"):
@@ -112,7 +113,7 @@ async def stop_live_avatar(session_id: str, request: Request):
     if s is None:
         raise HTTPException(404, "No such live session.")
     try:
-        await deps.boson.release_avatar_session(session_id)
+        await vdeps.boson.release_avatar_session(session_id)
     except (BosonError, RuntimeError) as e:
-        raise deps.boson_http_error(e)
+        raise vdeps.boson_http_error(e)
     return {"released": session_id}

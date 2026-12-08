@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import deps, main, translate, users
+from app.voiceface import deps as vdeps
 from app.voiceface import mp3dur
 from app.voiceface.boson import BosonClient
 from app.config import settings
@@ -219,7 +220,7 @@ def env(data, monkeypatch):
     d = data / "books" / "demo"
     d.mkdir(parents=True)
     (d / "book.json").write_text(_book().model_dump_json(), encoding="utf-8")
-    monkeypatch.setattr(deps, "tts_bucket", TokenBucket(1000, 60))
+    monkeypatch.setattr(vdeps, "tts_bucket", TokenBucket(1000, 60))
     monkeypatch.setattr(deps, "translate_bucket", TokenBucket(1000, 60))
     fake = FakeTranslator()
     monkeypatch.setattr(translate, "default_translator", lambda: fake)
@@ -232,7 +233,7 @@ def env(data, monkeypatch):
             return httpx.Response(200, json={"audio": "QUFB", "timestamps": None})
         return httpx.Response(200, content=b"AUDIO" + str(len(bodies)).encode(), headers={"content-type": "audio/mpeg"})
 
-    monkeypatch.setattr(deps, "boson", BosonClient(transport=httpx.MockTransport(handler)))
+    monkeypatch.setattr(vdeps, "boson", BosonClient(transport=httpx.MockTransport(handler)))
     return TestClient(main.app), fake, bodies
 
 

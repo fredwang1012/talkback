@@ -4,6 +4,7 @@ import asyncio
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 
 from .. import deps, face_detect, users
+from ..voiceface import deps as vdeps
 from ..voiceface import faces
 from ..voiceface.boson import BosonError
 
@@ -22,7 +23,7 @@ def _safe_face_id(face_id: str) -> str:
 
 @router.post("/api/faces", dependencies=[Depends(deps.require_access)])
 async def upload_face(request: Request, image: UploadFile = File(...), name: str = Form(..., max_length=60)):
-    if not deps.face_bucket.allow(deps.rate_key(request)):
+    if not vdeps.face_bucket.allow(deps.rate_key(request)):
         raise HTTPException(429, "Too many face uploads; wait a moment.")
     data = await image.read(faces.MAX_FACE_BYTES + 1)  # bounded read
     try:
@@ -88,12 +89,12 @@ async def animate_face(face_id: str, request: Request):
             if not faces.face_exists(face_id):  # deleted while we waited
                 raise HTTPException(404, "Face not found")
             if faces.needs_animation(face_id):
-                if not deps.avatar_bucket.allow(deps.rate_key(request)):
+                if not vdeps.avatar_bucket.allow(deps.rate_key(request)):
                     raise HTTPException(429, "Too many avatar renders; wait a moment.")
                 try:
-                    face = await faces.animate(deps.boson, face_id)
+                    face = await faces.animate(vdeps.boson, face_id)
                 except (BosonError, RuntimeError) as e:
-                    raise deps.boson_http_error(e)
+                    raise vdeps.boson_http_error(e)
                 return {**face, "animated": True, "approx_cost_usd": faces.APPROX_ANIMATE_COST_USD}
             return {**faces.get_face(face_id), "animated": False, "approx_cost_usd": 0}
     finally:

@@ -4,7 +4,8 @@ import json
 import httpx
 import pytest
 
-from app import deps, users
+from app import users
+from app.voiceface import deps as vdeps
 from app.voiceface import faces, voices
 from app.voiceface.boson import BosonClient
 from app.config import settings
@@ -29,7 +30,7 @@ def boson(monkeypatch):
             return httpx.Response(200, json={"voice": "voice_abc", "ref_text": "t"})
         return httpx.Response(500, json={"error": {"type": "api_error", "message": "unexpected"}})
 
-    monkeypatch.setattr(deps, "boson", BosonClient(transport=httpx.MockTransport(handler)))
+    monkeypatch.setattr(vdeps, "boson", BosonClient(transport=httpx.MockTransport(handler)))
     return state
 
 

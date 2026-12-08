@@ -7,6 +7,7 @@ import struct
 import pytest
 
 from app import deps, users
+from app.voiceface import deps as vdeps
 from app.voiceface import mp4join
 from app.config import settings
 from app.voiceface.mp4join import Mp4Error, _boxes
@@ -349,7 +350,7 @@ def clip_path(face_bytes: bytes, folder):
 
 def route_env(tmp_path, monkeypatch):
     client, calls = lipsync_env(tmp_path, monkeypatch)
-    monkeypatch.setattr(deps, "clip_bucket", TokenBucket(1000, 60))
+    monkeypatch.setattr(vdeps, "clip_bucket", TokenBucket(1000, 60))
     face = next((tmp_path / "portraits" / "faces").glob("*.*"))
     folder = tmp_path / "cache" / "avatar" / "talk"
     folder.mkdir(parents=True, exist_ok=True)
@@ -400,14 +401,14 @@ def test_route_bounds_and_rate_limit(tmp_path, monkeypatch):
     (tmp_path / "cache" / "tts" / f"{KEY}.mp3").write_bytes(mp3(50))
     still = base64.b64encode(i420(clip.STILL_SIDE, clip.STILL_SIDE)).decode()
     assert client.post("/api/clip/answer", json={"book_id": "alice", "sentences": [SENT], "still": still}).status_code == 413
-    monkeypatch.setattr(deps, "clip_bucket", TokenBucket(1, 60))
+    monkeypatch.setattr(vdeps, "clip_bucket", TokenBucket(1, 60))
     codes = [client.post("/api/clip/answer", json={"book_id": "alice", "sentences": [SENT]}).status_code for _ in range(2)]
     assert codes[1] == 429
 
 
 def test_route_uses_only_the_callers_own_clips(pu, monkeypatch):  # noqa: F811
     client, _ = pu
-    monkeypatch.setattr(deps, "clip_bucket", TokenBucket(1000, 60))
+    monkeypatch.setattr(vdeps, "clip_bucket", TokenBucket(1000, 60))
     fid = upload_face(client, ALICE).json()["id"]
     tts = settings.data_dir / "cache" / "tts"
     tts.mkdir(parents=True, exist_ok=True)
@@ -515,7 +516,7 @@ def test_route_spends_a_rate_limit_token_only_on_work(tmp_path, monkeypatch):
     from app.routes import clip
     client, _, face, folder = route_env(tmp_path, monkeypatch)
     clip_path(face, folder).write_bytes(fmp4([[b"v"]], [[b"a"]]))
-    monkeypatch.setattr(deps, "clip_bucket", TokenBucket(1, 60))
+    monkeypatch.setattr(vdeps, "clip_bucket", TokenBucket(1, 60))
     body = {"book_id": "alice", "sentences": [SENT]}
     # turned away before any work: a bad picture, uncached audio, all slots busy
     assert client.post("/api/clip/answer", json={**body, "still": "***"}).status_code == 400

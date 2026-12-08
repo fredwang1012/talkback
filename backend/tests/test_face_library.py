@@ -6,7 +6,8 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app import deps, main
+from app import main
+from app.voiceface import deps as vdeps
 from app.voiceface import faces
 from app.routes import faces as faces_routes
 from app.voiceface.boson import BosonClient
@@ -22,8 +23,8 @@ WEBP = b"RIFF\x00\x00\x00\x00WEBPfake"
 def lib(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     monkeypatch.setattr(settings, "access_token", "")
-    monkeypatch.setattr(deps, "avatar_bucket", TokenBucket(1000, 60))
-    monkeypatch.setattr(deps, "face_bucket", TokenBucket(1000, 60))
+    monkeypatch.setattr(vdeps, "avatar_bucket", TokenBucket(1000, 60))
+    monkeypatch.setattr(vdeps, "face_bucket", TokenBucket(1000, 60))
     faces_routes._face_locks.clear()
     calls = []
 
@@ -39,7 +40,7 @@ def lib(tmp_path, monkeypatch):
             return httpx.Response(200, content=b"MP4DATA")
         return httpx.Response(404, json={"error": {"type": "invalid_request_error", "message": "no"}})
 
-    monkeypatch.setattr(deps, "boson", BosonClient(transport=httpx.MockTransport(handler)))
+    monkeypatch.setattr(vdeps, "boson", BosonClient(transport=httpx.MockTransport(handler)))
     monkeypatch.setattr(settings, "boson_api_key", "k" * 20)
 
     real_sleep = asyncio.sleep
@@ -134,7 +135,7 @@ def test_double_click_does_not_double_spend(lib):
 
 def test_animate_is_rate_limited_but_idempotent_hits_are_free(lib, monkeypatch):
     client, calls = lib
-    monkeypatch.setattr(deps, "avatar_bucket", TokenBucket(1, 3600))
+    monkeypatch.setattr(vdeps, "avatar_bucket", TokenBucket(1, 3600))
     a, b = upload(client).json()["id"], upload(client, JPG).json()["id"]
     assert client.post(f"/api/faces/{a}/animate").status_code == 200
     assert client.post(f"/api/faces/{b}/animate").status_code == 429
@@ -145,7 +146,7 @@ def test_animate_is_rate_limited_but_idempotent_hits_are_free(lib, monkeypatch):
 def test_animate_failure_is_a_clean_error(lib, monkeypatch):
     client, _ = lib
     fid = upload(client).json()["id"]
-    monkeypatch.setattr(deps, "boson", BosonClient(transport=httpx.MockTransport(
+    monkeypatch.setattr(vdeps, "boson", BosonClient(transport=httpx.MockTransport(
         lambda r: httpx.Response(402, json={"error": {"type": "insufficient_quota", "message": "no credit"}}))))
     r = client.post(f"/api/faces/{fid}/animate")
     assert r.status_code == 402
@@ -205,7 +206,7 @@ def test_partial_failure_cancels_the_sibling_render_and_retry_recovers(lib, monk
             return httpx.Response(200, json={"id": vid, "status": "processing"})
         return httpx.Response(404, json={"error": {"type": "invalid_request_error", "message": "no"}})
 
-    monkeypatch.setattr(deps, "boson", BosonClient(transport=httpx.MockTransport(handler)))
+    monkeypatch.setattr(vdeps, "boson", BosonClient(transport=httpx.MockTransport(handler)))
     assert client.post(f"/api/faces/{fid}/animate").status_code >= 500
     polls = st["polls2"]
     client.get("/api/faces")  # give the app loop time: a leaked sibling would keep polling
@@ -257,7 +258,7 @@ def test_delete_during_animate_leaves_no_orphans_and_locks_are_released(lib):
 def test_locks_are_released_after_a_failed_animate(lib, monkeypatch):
     client, _ = lib
     fid = upload(client).json()["id"]
-    monkeypatch.setattr(deps, "boson", BosonClient(transport=httpx.MockTransport(
+    monkeypatch.setattr(vdeps, "boson", BosonClient(transport=httpx.MockTransport(
         lambda r: httpx.Response(402, json={"error": {"type": "insufficient_quota", "message": "x"}}))))
     assert client.post(f"/api/faces/{fid}/animate").status_code == 402
     assert faces_routes._face_locks == {}

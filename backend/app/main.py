@@ -6,7 +6,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import Headers
 
-from . import books, deps, gemini, indexes, processing, users
+from . import books, gemini, indexes, processing, users
+from .voiceface import deps as vdeps
 from .config import settings
 from .routes import avatar, cast, clip, faces, health, library, live, realtime, talk, tts, uploads, voices
 from .uploadlimit import UploadSizeLimit
@@ -76,8 +77,8 @@ class LipsyncFiles(StaticFiles):
         return await super().get_response(path, scope)
 
 
-deps._lipsync_dir().mkdir(parents=True, exist_ok=True)
-app.mount("/media/avatar", LipsyncFiles(directory=deps._lipsync_dir()), name="lipsync")
+vdeps._lipsync_dir().mkdir(parents=True, exist_ok=True)
+app.mount("/media/avatar", LipsyncFiles(directory=vdeps._lipsync_dir()), name="lipsync")
 
 
 class PortraitFiles(StaticFiles):

@@ -3,6 +3,7 @@ import json
 import pytest
 
 from app import deps, indexes
+from app.voiceface import deps as vdeps
 from app.voiceface import tts_cache
 from app.routes import talk as talk_routes
 from app.personas import build_answer_prompt
@@ -142,7 +143,7 @@ def test_speak_cached_path_does_not_call_boson(env, monkeypatch):
         return {"audio_url": "/media/x.mp3", "timestamps": None, "cached": True}
 
     monkeypatch.setattr(tts_cache, "get_or_create", fake)
-    monkeypatch.setattr(deps, "tts_bucket", type("B", (), {"allow": lambda s, k: pytest.fail("bucket used")})())
+    monkeypatch.setattr(vdeps, "tts_bucket", type("B", (), {"allow": lambda s, k: pytest.fail("bucket used")})())
     r = client.post("/api/speak", json={"text": "Hi.", "voice": "marcus"})
     assert r.status_code == 200 and r.json()["cached"] is True
 
@@ -150,7 +151,7 @@ def test_speak_cached_path_does_not_call_boson(env, monkeypatch):
 def test_speak_is_rate_limited_on_misses(env, monkeypatch):
     from app.ratelimit import TokenBucket
     client, _ = env
-    monkeypatch.setattr(deps, "tts_bucket", TokenBucket(1, 60))
+    monkeypatch.setattr(vdeps, "tts_bucket", TokenBucket(1, 60))
     assert client.post("/api/speak", json={"text": "One.", "voice": "marcus"}).status_code == 200
     assert client.post("/api/speak", json={"text": "Two.", "voice": "marcus"}).status_code == 429
 
@@ -221,7 +222,7 @@ def _capture(monkeypatch, audio=b"RAWMP3"):
             return httpx.Response(200, json={"audio": base64.b64encode(audio).decode(), "timestamps": None})
         return httpx.Response(200, content=audio, headers={"content-type": "audio/mpeg"})
 
-    monkeypatch.setattr(deps, "boson", BosonClient(transport=httpx.MockTransport(handler)))
+    monkeypatch.setattr(vdeps, "boson", BosonClient(transport=httpx.MockTransport(handler)))
     return bodies
 
 

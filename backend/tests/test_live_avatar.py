@@ -8,6 +8,7 @@ import httpx
 import pytest
 
 from app import deps
+from app.voiceface import deps as vdeps
 from app.voiceface import live_avatar
 from app.routes import live as live_routes
 from app.voiceface.boson import BosonClient
@@ -30,7 +31,7 @@ def lk(monkeypatch):
     monkeypatch.setattr(settings, "livekit_api_secret", "secret-xyz")
     monkeypatch.setattr(settings, "boson_api_key", "k")
     monkeypatch.setattr(settings, "live_avatar_max_sessions", 2)
-    monkeypatch.setattr(deps, "live_avatar_bucket", deps.TokenBucket(100, 60))
+    monkeypatch.setattr(vdeps, "live_avatar_bucket", deps.TokenBucket(100, 60))
     monkeypatch.setattr(live_avatar, "_sessions", {})
     state = {"created": [], "deleted": [], "create_status": 201, "n": 0}
 
@@ -57,7 +58,7 @@ def lk(monkeypatch):
             return httpx.Response(200, json={"status": "releasing"})
         return httpx.Response(500, json={"error": {"type": "api_error", "message": "unexpected"}})
 
-    monkeypatch.setattr(deps, "boson", BosonClient(transport=httpx.MockTransport(handler)))
+    monkeypatch.setattr(vdeps, "boson", BosonClient(transport=httpx.MockTransport(handler)))
     return state
 
 

@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 
 from .. import booklang, books, cast, deps, translate, users
+from ..voiceface import deps as vdeps
 from ..voiceface import tts_cache, tts_lang, voices
 from ..voiceface.delivery import apply_speed
 from ..voiceface.boson import BosonError
@@ -57,13 +58,13 @@ async def tts(req: TtsRequest, request: Request):
                 cached = tts_cache.is_cached(tts_text, voice, **extra)
                 if req.cached_only and not cached:
                     raise HTTPException(409, "This line is not pre-rendered yet. Run preprocess/prerender_tts.py before the demo.")
-                if not cached and not deps.tts_bucket.allow(deps.rate_key(request)):
+                if not cached and not vdeps.tts_bucket.allow(deps.rate_key(request)):
                     raise HTTPException(429, "Too many new audio requests; wait a moment.")
                 try:
-                    out = await tts_cache.get_or_create(deps.boson, tts_text, voice, p.text[c.char_start:c.char_end],
+                    out = await tts_cache.get_or_create(vdeps.boson, tts_text, voice, p.text[c.char_start:c.char_end],
                                                         inline_spans(p, c.char_start, c.char_end), **extra)
                 except (BosonError, RuntimeError) as e:
-                    raise deps.boson_http_error(e)
+                    raise vdeps.boson_http_error(e)
                 return {"chunk_id": c.id, "voice": voice, **out}
     raise HTTPException(404, "Chunk not found")
 
@@ -153,11 +154,11 @@ async def tts_translated(req: TranslatedTtsRequest, request: Request):
             cached = tts_cache.all_cached(inputs, voice, req.language)
             if req.cached_only and not cached:
                 raise HTTPException(409, "This translation is not pre-rendered.")
-            if not cached and not deps.tts_bucket.allow(deps.rate_key(request)):
+            if not cached and not vdeps.tts_bucket.allow(deps.rate_key(request)):
                 raise HTTPException(429, "Too many new audio requests; wait a moment.")
             try:
-                out = await tts_cache.get_or_create_joined(deps.boson, inputs, voice, piece, language=req.language)
+                out = await tts_cache.get_or_create_joined(vdeps.boson, inputs, voice, piece, language=req.language)
             except (BosonError, RuntimeError) as e:
-                raise deps.boson_http_error(e)
+                raise vdeps.boson_http_error(e)
             return {"chunk_id": c.id, "voice": voice, "language": req.language, "text": piece, **out}
     raise HTTPException(404, "Chunk not found")

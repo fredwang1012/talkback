@@ -10,6 +10,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
 from .. import books, deps, indexes, multilingual, public_client, retrieval, users, websearch
+from ..voiceface import deps as vdeps
 from ..voiceface import emotion, tts_cache, tts_lang, voices
 from ..retrieval import DEFAULT_K, REALTIME_K, REALTIME_MAX_PASSAGE_CHARS
 from ..voiceface.boson import BosonError
@@ -182,10 +183,10 @@ async def speak(req: SpeakRequest, request: Request):
         raise HTTPException(400, "Nothing to say.")
     tts_text = emotion.tts_input(text, emotion.valid(req.emotion))
     lang = None if tts_lang.is_english(req.language) else req.language
-    if not tts_cache.is_cached(tts_text, req.voice, *([lang] if lang else [])) and not deps.tts_bucket.allow(deps.rate_key(request)):
+    if not tts_cache.is_cached(tts_text, req.voice, *([lang] if lang else [])) and not vdeps.tts_bucket.allow(deps.rate_key(request)):
         raise HTTPException(429, "Too many new audio requests; wait a moment.")
     try:
-        out = await tts_cache.get_or_create(deps.boson, tts_text, req.voice, text, **({"language": lang} if lang else {}))
+        out = await tts_cache.get_or_create(vdeps.boson, tts_text, req.voice, text, **({"language": lang} if lang else {}))
     except (BosonError, RuntimeError) as e:
-        raise deps.boson_http_error(e)
+        raise vdeps.boson_http_error(e)
     return {"voice": req.voice, **out}

@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from .. import books, deps, users
+from ..voiceface import deps as vdeps
 from ..voiceface import faces, voices
 from ..voiceface.boson import BosonError
 from ..config import settings
@@ -114,21 +115,21 @@ async def lipsync(req: LipSyncRequest, request: Request):
     cached by audio key, so the same sentence never renders twice.
     """
     audio, face, key = _lipsync_inputs(req)
-    clip = deps._lipsync_dir() / f"{key}.mp4"
+    clip = vdeps._lipsync_dir() / f"{key}.mp4"
     await _acquire_avatar_key(key)
     try:
         if not clip.is_file():
-            if not deps.avatar_bucket.allow(deps.rate_key(request)):
+            if not vdeps.avatar_bucket.allow(deps.rate_key(request)):
                 raise HTTPException(429, "Too many lip-sync renders; wait a moment.")
             data = audio.read_bytes()
             try:
-                vid = await deps.boson.create_video(base64.b64encode(face.read_bytes()).decode(), base64.b64encode(data).decode(),
+                vid = await vdeps.boson.create_video(base64.b64encode(face.read_bytes()).decode(), base64.b64encode(data).decode(),
                                                image_mime=faces.FACE_EXTS[face.suffix.lstrip(".").lower()],
                                                seconds=mp3_seconds(data))
-                await deps.boson.wait_video(vid, interval=1, timeout=120)
-                video = await deps.boson.download_video(vid)
+                await vdeps.boson.wait_video(vid, interval=1, timeout=120)
+                video = await vdeps.boson.download_video(vid)
             except (BosonError, RuntimeError) as e:
-                raise deps.boson_http_error(e)
+                raise vdeps.boson_http_error(e)
             clip.parent.mkdir(parents=True, exist_ok=True)
             tmp = clip.with_name(f"{clip.stem}.{secrets.token_hex(6)}.tmp")
             tmp.write_bytes(video)
@@ -150,7 +151,7 @@ async def lipsync_stream(req: LipSyncRequest, request: Request):
     bytes are forwarded as they arrive and teed to a temp file that joins the cache only if the stream completes.
     """
     audio, face, key = _lipsync_inputs(req)
-    clip = deps._lipsync_dir() / f"{key}.mp4"
+    clip = vdeps._lipsync_dir() / f"{key}.mp4"
     if clip.is_file():
         return {"video_url": f"/media/avatar/{clip.name}"}
     await _acquire_avatar_key(key)
@@ -159,17 +160,17 @@ async def lipsync_stream(req: LipSyncRequest, request: Request):
     try:
         if clip.is_file():  # another request finished it while we waited
             return {"video_url": f"/media/avatar/{clip.name}"}
-        if not deps.avatar_bucket.allow(deps.rate_key(request)):
+        if not vdeps.avatar_bucket.allow(deps.rate_key(request)):
             raise HTTPException(429, "Too many lip-sync renders; wait a moment.")
         data = audio.read_bytes()
         started = time.monotonic()
         try:
             async with asyncio.timeout(STREAM_MAX_SECONDS):
-                _vid, chunks = await stack.enter_async_context(deps.boson.stream_video(
+                _vid, chunks = await stack.enter_async_context(vdeps.boson.stream_video(
                     base64.b64encode(face.read_bytes()).decode(), base64.b64encode(data).decode(),
                     image_mime=faces.FACE_EXTS[face.suffix.lstrip(".").lower()], seconds=mp3_seconds(data)))
         except (BosonError, RuntimeError) as e:
-            raise deps.boson_http_error(e)
+            raise vdeps.boson_http_error(e)
         except TimeoutError:
             raise HTTPException(504, "Boson took too long to start the avatar stream.")
 

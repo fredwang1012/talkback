@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from google.auth import crypt, jwt
 
 from app import deps, indexes, main, users
+from app.voiceface import deps as vdeps
 from app.voiceface import faces, voices
 from app.config import settings
 from app.ratelimit import TokenBucket
@@ -66,8 +67,8 @@ def pu(env, monkeypatch):  # noqa: F811
         (d / bid / "book.json").write_text(book.model_copy(update={"id": bid}).model_dump_json(), encoding="utf-8")
     (d / "u-alice-1" / "owner.txt").write_text(users.ns_for(ALICE))
     (d / "u-bob-1" / "owner.txt").write_text(users.ns_for(BOB))
-    for b in ("upload_bucket", "face_bucket", "answer_bucket", "clone_bucket"):
-        monkeypatch.setattr(deps, b, TokenBucket(1000, 60))
+    for mod, b in ((deps, "upload_bucket"), (vdeps, "face_bucket"), (deps, "answer_bucket"), (vdeps, "clone_bucket")):
+        monkeypatch.setattr(mod, b, TokenBucket(1000, 60))
     indexes._index_for.cache_clear()
     return client, fetched
 
