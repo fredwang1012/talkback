@@ -20,8 +20,9 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from .. import deps, mp4join, users
-from ..mp3dur import mp3_seconds
+from .. import deps, users
+from ..voiceface import mp4join
+from ..voiceface.mp3dur import mp3_seconds
 from .avatar import LipSyncRequest, _TTS_URL, _lipsync_inputs
 from ..config import settings
 

@@ -7,11 +7,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import deps, indexes, main
-from app.boson import BosonClient
+from app.voiceface.boson import BosonClient
 from app.config import settings
 from app.ratelimit import TokenBucket
 from app.schema import Book, Character, Paragraph, Section, TtsChunk
-from app.tts_cache import align_timestamps, cache_key
+from app.voiceface.tts_cache import align_timestamps, cache_key
 
 REAL_KEY = "real-secret-key-123"
 
@@ -250,7 +250,7 @@ def test_access_token_gates_endpoints_that_spend_credit(env, monkeypatch):
 
 def test_clone_upload_is_read_with_a_bound_and_rejected_when_too_big(env, monkeypatch):
     client, calls = env
-    from app import voices as v
+    from app.voiceface import voices as v
     monkeypatch.setattr(v, "MAX_BYTES", 1000)
     r = clone(client, audio=b"x" * 5000)
     assert r.status_code == 400 and "10 MB" in r.json()["detail"]
@@ -340,7 +340,7 @@ def test_tts_speed_tag_gets_its_own_cache_entry_and_sends_the_tag(env):
 def test_tts_speed_is_validated_and_default_request_has_no_tag(env):
     client, _ = env
     assert client.post("/api/tts", json={"book_id": "demo", "chunk_id": "p0c0", "speed": "warp"}).status_code == 422
-    from app import tts_cache
+    from app.voiceface import tts_cache
     assert tts_cache.is_cached("<|prosody:speed_fast|>It was in March, eighteen eighty-eight, that Harry spoke.", "marcus") is False
 
 

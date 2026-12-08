@@ -15,8 +15,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
-from app import faces, voices  # noqa: E402
-from app.boson import BosonClient  # noqa: E402
+from app.voiceface import faces, voices  # noqa: E402
+from app.voiceface.boson import BosonClient  # noqa: E402
 from app.config import settings  # noqa: E402
 
 FACE_SIZE = 640

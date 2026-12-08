@@ -3,8 +3,8 @@ import io
 import json
 import wave
 
-from . import users
-from .config import settings
+from .. import users
+from ..config import settings
 
 PRESET_VOICES = frozenset({"default", "chloe", "eleanor", "jake", "marcus", "nora", "oliver"})
 MAX_BYTES = 10 * 1024 * 1024

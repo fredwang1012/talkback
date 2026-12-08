@@ -3,9 +3,10 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app import deps, faces, main, voices
+from app import deps, main
+from app.voiceface import faces, voices
 from app.routes import avatar as avatar_routes
-from app.boson import BosonClient
+from app.voiceface.boson import BosonClient
 from app.config import settings
 from app.ratelimit import TokenBucket
 from tests.test_faces import KEY, PNG
@@ -19,7 +20,7 @@ def stream_env(tmp_path, monkeypatch, *, fail_after=None, status=200, headers=No
     monkeypatch.setattr(settings, "access_token", "")
     monkeypatch.setattr(settings, "boson_api_key", "k" * 20)   # dummy: Boson is mocked below
     monkeypatch.setattr(deps, "avatar_bucket", TokenBucket(1000, 60))
-    monkeypatch.setattr("app.boson.MAX_RETRIES", 0)
+    monkeypatch.setattr("app.voiceface.boson.MAX_RETRIES", 0)
     voices.save_voice("me", "voice_abc")
     faces.create_face(PNG, "me", voice="voice_abc")
     (tmp_path / "cache" / "tts").mkdir(parents=True)

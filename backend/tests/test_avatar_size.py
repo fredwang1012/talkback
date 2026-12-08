@@ -8,7 +8,7 @@ import pytest
 from pydantic import ValidationError
 
 from app import deps
-from app.boson import BosonClient
+from app.voiceface.boson import BosonClient
 from app.config import Settings, settings
 from tests.test_faces import KEY, lipsync_env
 

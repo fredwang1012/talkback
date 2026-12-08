@@ -2,8 +2,9 @@
 import httpx
 from fastapi.testclient import TestClient
 
-from app import deps, faces, main, voices
-from app.boson import BosonClient
+from app import deps, main
+from app.voiceface import faces, voices
+from app.voiceface.boson import BosonClient
 from app.config import settings
 from app.ratelimit import TokenBucket
 from tests.test_api import clone, env, silent_wav  # noqa: F401  (env is a fixture)

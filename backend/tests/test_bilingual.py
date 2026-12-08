@@ -7,8 +7,9 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app import deps, main, mp3dur, translate, users
-from app.boson import BosonClient
+from app import deps, main, translate, users
+from app.voiceface import mp3dur
+from app.voiceface.boson import BosonClient
 from app.config import settings
 from app.ratelimit import TokenBucket
 from app.schema import Book, Character, Paragraph, Section, TtsChunk

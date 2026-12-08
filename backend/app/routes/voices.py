@@ -7,8 +7,9 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from .. import deps, faces, users, voices
-from ..boson import BosonError
+from .. import deps, users
+from ..voiceface import faces, voices
+from ..voiceface.boson import BosonError
 
 
 router = APIRouter()

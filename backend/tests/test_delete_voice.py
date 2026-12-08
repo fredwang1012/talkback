@@ -4,8 +4,9 @@ import json
 import httpx
 import pytest
 
-from app import deps, faces, users, voices
-from app.boson import BosonClient
+from app import deps, users
+from app.voiceface import faces, voices
+from app.voiceface.boson import BosonClient
 from app.config import settings
 from tests.test_api import env, silent_wav  # noqa: F401  (env is a fixture)
 from tests.test_per_user import ALICE, BOB, h, pu, token  # noqa: F401  (pu is a fixture)

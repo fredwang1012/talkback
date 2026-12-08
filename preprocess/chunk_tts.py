@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 from app.schema import Book  # noqa: E402
 from app.books import save_book  # noqa: E402
-from app.textnorm import normalize_for_tts  # noqa: E402,F401
+from app.voiceface.textnorm import normalize_for_tts  # noqa: E402,F401
 from app.ttschunks import (  # noqa: E402,F401
     ABBREVIATIONS, DEFAULT_VOICE, MAX_CHARS, build_tts_text, chunk_paragraph, rechunk_book, sentence_spans, split_long,
 )

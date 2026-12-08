@@ -6,8 +6,9 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from .. import deps, live_avatar, users
-from ..boson import BosonError
+from .. import deps, users
+from ..voiceface import live_avatar
+from ..voiceface.boson import BosonError
 from ..config import settings
 
 

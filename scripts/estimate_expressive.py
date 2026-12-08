@@ -22,7 +22,7 @@ from app.schema import Book  # noqa: E402
 from app.ttschunks import chunk_paragraph, sing_offset  # noqa: E402
 
 PER_1K = 0.015
-MODEL, FORMAT = "higgs-tts-3", "mp3"  # mirrors app.tts_cache.cache_key (not imported: it pulls in settings/.env)
+MODEL, FORMAT = "higgs-tts-3", "mp3"  # mirrors app.voiceface.tts_cache.cache_key (not imported: it pulls in settings/.env)
 
 
 def cache_key(tts_text: str, voice: str) -> str:

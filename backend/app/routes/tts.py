@@ -6,9 +6,10 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 
-from .. import booklang, books, cast, deps, translate, tts_cache, tts_lang, users, voices
-from ..delivery import apply_speed
-from ..boson import BosonError
+from .. import booklang, books, cast, deps, translate, users
+from ..voiceface import tts_cache, tts_lang, voices
+from ..voiceface.delivery import apply_speed
+from ..voiceface.boson import BosonError
 from ..schema import Book
 from ..ttschunks import inline_spans
 

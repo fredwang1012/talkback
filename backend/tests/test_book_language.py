@@ -6,8 +6,9 @@ import json
 import httpx
 import pytest
 
-from app import booklang, deps, multilingual, personas, retrieval, tts_cache
-from app.boson import BosonClient
+from app import booklang, deps, multilingual, personas, retrieval
+from app.voiceface import tts_cache
+from app.voiceface.boson import BosonClient
 from app.enrich import cast as cast_mod
 from app.enrich import detect as detect_mod
 from app.enrich import pipeline

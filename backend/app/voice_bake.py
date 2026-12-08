@@ -13,7 +13,7 @@ import hashlib
 from dataclasses import dataclass
 from typing import Callable
 
-from . import voices
+from .voiceface import voices
 from .schema import Book, Character
 from .ttschunks import rechunk_book
 

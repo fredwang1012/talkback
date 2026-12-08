@@ -1,9 +1,9 @@
 """#73: more sound effects, pauses and expressiveness, all rule-based (no LLM)."""
 import pytest
 
-from app.delivery import detect_expressive, is_scene_break, sfx_at, speech_tag, strip_tag_residue, with_sfx
+from app.voiceface.delivery import detect_expressive, is_scene_break, sfx_at, speech_tag, strip_tag_residue, with_sfx
 from app.schema import Book, Character, Narrator, Paragraph, Section, Segment
-from app.tts_cache import align_timestamps
+from app.voiceface.tts_cache import align_timestamps
 from app.ttschunks import build_tts_text, chunk_paragraph
 
 
@@ -204,7 +204,7 @@ def test_alignment_with_new_tag_residue():
 
 def test_scene_break_check_is_linear_and_length_capped():
     import time
-    from app.delivery import is_scene_break
+    from app.voiceface.delivery import is_scene_break
     t = time.perf_counter()
     assert not is_scene_break("* " * 50000 + "x")
     assert time.perf_counter() - t < 0.5
@@ -230,7 +230,7 @@ def test_sneeze_and_humming_rules(line, tag, expected):
 
 
 def test_only_documented_sfx_names_are_emitted():
-    from app.delivery import TAG_VALUES
+    from app.voiceface.delivery import TAG_VALUES
     for line, tag in [('"Achoo!"', ""), ('"Hmm."', "she hummed."), ('"Boo-hoo!"', "she wept."), ('"Ahem!"', ""),
                       ('"Sniff!"', ""), ('"AAAAH!"', ""), ('"Ha ha!"', ""), ('"Sigh."', "she sighed.")]:
         assert sfx_of(line, tag) in TAG_VALUES["sfx"]

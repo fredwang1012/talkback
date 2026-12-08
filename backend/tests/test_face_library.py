@@ -6,9 +6,10 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app import deps, faces, main
+from app import deps, main
+from app.voiceface import faces
 from app.routes import faces as faces_routes
-from app.boson import BosonClient
+from app.voiceface.boson import BosonClient
 from app.config import settings
 from app.ratelimit import TokenBucket
 

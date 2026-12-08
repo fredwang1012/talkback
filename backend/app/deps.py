@@ -7,7 +7,7 @@ from pathlib import Path
 from fastapi import Header, HTTPException, Request
 
 from . import public_client, users
-from .boson import BosonClient, BosonError
+from .voiceface.boson import BosonClient, BosonError
 from .config import settings
 from .ratelimit import TokenBucket, client_ip
 from .schema import Book

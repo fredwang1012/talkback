@@ -24,7 +24,7 @@ def test_gender_from_pronoun_title_noun_and_default():
 
 
 def test_two_generic_voices_are_lower_and_higher_presets():
-    from app import voices
+    from app.voiceface import voices
     m, f = MINOR_VOICES["male"], MINOR_VOICES["female"]
     assert m.voice in voices.PRESET_VOICES and f.voice in voices.PRESET_VOICES
     assert "pitch_low" in m.tags and "pitch_high" in f.tags

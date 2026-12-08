@@ -2,7 +2,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from .. import deps
-from ..boson import BosonError
+from ..voiceface.boson import BosonError
 from .. import usage
 
 

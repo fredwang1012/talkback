@@ -11,7 +11,7 @@ book is in.
 """
 import re
 
-from . import tts_lang
+from .voiceface import tts_lang
 
 ENGLISH = "eng"
 SAMPLE_CHARS = 30_000

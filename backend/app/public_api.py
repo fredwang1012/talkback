@@ -41,7 +41,7 @@ from .enrich import detect as detect_mod
 from .enrich import equations, pipeline, series_early, series_link, spend, textbook
 from .enrich.llm import CHARS_PER_TOKEN, SpendLimit, make_llm, price_usd
 from . import face_detect, multilingual
-from . import emotion
+from .voiceface import emotion
 from .personas import build_answer_prompt
 from .ratelimit import TokenBucket, client_key, normalize_ip
 from .daily_count import DailyCount
@@ -218,7 +218,7 @@ class PassageRequest(BaseModel):
     @field_validator("language")
     @classmethod
     def _foreign(cls, v):
-        from . import tts_lang
+        from .voiceface import tts_lang
         if not tts_lang.valid(v) or tts_lang.is_english(v):
             raise ValueError("unsupported language")
         return v

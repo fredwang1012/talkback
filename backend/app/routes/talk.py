@@ -9,9 +9,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
-from .. import books, deps, emotion, indexes, multilingual, public_client, retrieval, tts_cache, tts_lang, users, voices, websearch
+from .. import books, deps, indexes, multilingual, public_client, retrieval, users, websearch
+from ..voiceface import emotion, tts_cache, tts_lang, voices
 from ..retrieval import DEFAULT_K, REALTIME_K, REALTIME_MAX_PASSAGE_CHARS
-from ..boson import BosonError
+from ..voiceface.boson import BosonError
 from ..personas import build_answer_prompt, realtime_instructions
 from ..schema import Book, ChatTurn
 

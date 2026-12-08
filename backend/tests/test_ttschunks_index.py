@@ -53,7 +53,7 @@ def test_committed_books_rechunk_to_their_stored_chunks(path):
     """Identical output, except (a book saved before CHUNK_RULES_VERSION 3, which the server re-chunks on load) in the
     paragraphs that v3 fixed: a stored chunk whose spoken text, numbers spelled out, was over MAX_CHARS."""
     import re
-    from app.textnorm import normalize_for_tts
+    from app.voiceface.textnorm import normalize_for_tts
     from app.ttschunks import CHUNK_RULES_VERSION, MAX_CHARS
     book = Book.model_validate_json(path.read_text(encoding="utf-8"))
     stale_v3 = (book.chunk_rules or 0) < 3 <= CHUNK_RULES_VERSION

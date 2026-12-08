@@ -15,7 +15,7 @@ from app.parsing import IM_CLOSE, IM_OPEN, inline_marker, parse, split_inline, s
 from app.pdfdoc import open_pdf
 from app.schema import Book, InlineMath, Paragraph, Section
 from app.ttschunks import MAX_CHARS, chunk_paragraph, inline_spans
-from app.tts_cache import align_timestamps
+from app.voiceface.tts_cache import align_timestamps
 
 TAIL = "is unbiased for every sample we draw from the population."
 

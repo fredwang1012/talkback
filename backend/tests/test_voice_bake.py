@@ -5,8 +5,9 @@ import json
 import httpx
 import pytest
 
-from app import cast, deps, indexes, voice_bake, voices
-from app.boson import BosonClient
+from app import cast, deps, indexes, voice_bake
+from app.voiceface import voices
+from app.voiceface.boson import BosonClient
 from app.config import settings
 from app.schema import Book, Character, Narrator, Paragraph, Section, Segment
 from app.ttschunks import chunk_paragraph

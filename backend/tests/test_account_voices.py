@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from app import deps
-from app.boson import BosonClient
+from app.voiceface.boson import BosonClient
 from tests.test_api import env, silent_wav  # noqa: F401  (env is a fixture)
 from tests.test_per_user import ALICE, OWNER, h, pu, token  # noqa: F401  (pu is a fixture)
 

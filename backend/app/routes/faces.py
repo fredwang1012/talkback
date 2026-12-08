@@ -3,8 +3,9 @@ import asyncio
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 
-from .. import deps, face_detect, faces, users
-from ..boson import BosonError
+from .. import deps, face_detect, users
+from ..voiceface import faces
+from ..voiceface.boson import BosonError
 
 
 router = APIRouter()

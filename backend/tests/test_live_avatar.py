@@ -7,9 +7,10 @@ import json
 import httpx
 import pytest
 
-from app import deps, live_avatar
+from app import deps
+from app.voiceface import live_avatar
 from app.routes import live as live_routes
-from app.boson import BosonClient
+from app.voiceface.boson import BosonClient
 from app.config import settings
 from tests.test_api import env  # noqa: F401  (env is a fixture)
 from tests.test_per_user import pu  # noqa: F401  (pu is a fixture)
@@ -143,7 +144,7 @@ def test_one_account_starting_twice_at_once_gets_one_session(env, lk, monkeypatc
         return await asyncio.gather(*(live_routes.start_live_avatar(r, None) for r in reqs), return_exceptions=True)
 
     asyncio.run(both())
-    from app import live_avatar
+    from app.voiceface import live_avatar
     assert len(live_avatar.held_by("acct-a")) == 1             # never two held at once for one account
     assert len(lk["created"]) - len(lk["deleted"]) == 1       # any extra one was released at Boson
 

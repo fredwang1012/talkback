@@ -21,7 +21,8 @@ from typing import Literal
 
 from pydantic import BaseModel, field_validator
 
-from . import faces, genders, voices
+from . import genders
+from .voiceface import faces, voices
 from . import users
 from .enrich.cast import VOICE_TAGS
 from .schema import Book

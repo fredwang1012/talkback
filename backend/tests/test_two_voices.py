@@ -7,7 +7,7 @@ import json
 import httpx
 
 from app import cast, deps, genders
-from app.boson import BosonClient
+from app.voiceface.boson import BosonClient
 from app.config import settings
 from app.schema import Book, Character, Narrator, Paragraph, Section, TtsChunk
 from tests.test_api import env  # noqa: F401  (fixture)

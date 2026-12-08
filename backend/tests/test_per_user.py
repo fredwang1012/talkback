@@ -9,7 +9,8 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
 from google.auth import crypt, jwt
 
-from app import deps, faces, indexes, main, users, voices
+from app import deps, indexes, main, users
+from app.voiceface import faces, voices
 from app.config import settings
 from app.ratelimit import TokenBucket
 from tests.test_api import env  # noqa: F401  (fixture)

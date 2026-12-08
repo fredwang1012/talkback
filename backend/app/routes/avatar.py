@@ -12,10 +12,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from .. import books, deps, faces, users, voices
-from ..boson import BosonError
+from .. import books, deps, users
+from ..voiceface import faces, voices
+from ..voiceface.boson import BosonError
 from ..config import settings
-from ..mp3dur import mp3_seconds
+from ..voiceface.mp3dur import mp3_seconds
 
 
 router = APIRouter()

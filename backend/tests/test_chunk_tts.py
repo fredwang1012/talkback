@@ -175,7 +175,7 @@ NUMBERS = [
 
 @pytest.mark.parametrize("text", NUMBERS)
 def test_spoken_text_after_number_spelling_fits(text):
-    from app.textnorm import normalize_for_tts
+    from app.voiceface.textnorm import normalize_for_tts
     assert len(normalize_for_tts(text)) > MAX_CHARS   # the case the old raw-length check missed
     p = Paragraph(idx=0, section_id="s1", text=text)
     chunks = chunk_paragraph(p, make_book())

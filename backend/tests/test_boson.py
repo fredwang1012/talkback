@@ -1,8 +1,8 @@
 import httpx
 import pytest
 
-from app import boson
-from app.boson import BosonClient, BosonError
+from app.voiceface import boson
+from app.voiceface.boson import BosonClient, BosonError
 from app.config import settings
 
 

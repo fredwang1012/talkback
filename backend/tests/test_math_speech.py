@@ -2,7 +2,7 @@
 import time
 
 from app.schema import Book, Narrator, Paragraph, Section
-from app.textnorm import normalize_for_tts, speak_math
+from app.voiceface.textnorm import normalize_for_tts, speak_math
 from app.ttschunks import MAX_CHARS, chunk_paragraph
 
 
@@ -85,7 +85,7 @@ def test_may_change_is_a_safe_precheck_for_normalization():
     book paragraph and some edge cases)."""
     import json
     from pathlib import Path
-    from app.textnorm import may_change, normalize_for_tts
+    from app.voiceface.textnorm import may_change, normalize_for_tts
     texts = ["a/b and w/o", "x² + y", "α beta", "Mr. Smith-Jones (aged) — fine; ok!", "{a}", "p\u0338=q", "x^2", "100"]
     for f in sorted((Path(__file__).resolve().parents[2] / "data" / "books").glob("*/book.json")):
         texts += [p["text"] for p in json.loads(f.read_text(encoding="utf-8"))["paragraphs"]]

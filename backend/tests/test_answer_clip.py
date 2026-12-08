@@ -6,9 +6,10 @@ import struct
 
 import pytest
 
-from app import deps, mp4join, users
+from app import deps, users
+from app.voiceface import mp4join
 from app.config import settings
-from app.mp4join import Mp4Error, _boxes
+from app.voiceface.mp4join import Mp4Error, _boxes
 from app.ratelimit import TokenBucket
 from tests.test_api import env  # noqa: F401  (fixture)
 from tests.test_faces import KEY, lipsync_env

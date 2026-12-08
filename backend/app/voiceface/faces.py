@@ -21,8 +21,8 @@ import wave
 from pathlib import Path
 
 from .boson import BosonClient
-from . import users
-from .config import settings
+from .. import users
+from ..config import settings
 
 FACE_EXTS = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp"}
 MAX_FACE_BYTES = 5 * 1024 * 1024
@@ -35,7 +35,7 @@ IDLE_SECONDS = 6.0
 APPROX_ANIMATE_COST_USD = 0.05  # script notes: one short TTS line + two avatar renders (~20 s video), "a few cents"
 
 _lock = threading.Lock()
-log = logging.getLogger(__name__)
+log = logging.getLogger("app.faces")   # the name it had before the move into voiceface
 
 
 class FaceInputError(ValueError):

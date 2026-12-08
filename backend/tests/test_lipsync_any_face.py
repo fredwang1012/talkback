@@ -5,7 +5,8 @@ import json
 
 import pytest
 
-from app import faces, main, voices
+from app import main
+from app.voiceface import faces, voices
 from app.config import settings
 from tests.test_api import REAL_KEY, env, silent_wav  # noqa: F401  (env is a fixture)
 from tests.test_delete_voice import boson  # noqa: F401  (fixture)

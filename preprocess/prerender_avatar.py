@@ -15,8 +15,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
-from app import tts_cache  # noqa: E402
-from app.boson import BosonClient, BosonError  # noqa: E402
+from app.voiceface import tts_cache  # noqa: E402
+from app.voiceface.boson import BosonClient, BosonError  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.schema import Book  # noqa: E402
 
