@@ -414,7 +414,7 @@ flowchart TB
   RDR --> API
 
   subgraph READER["reader/"]
-    ENG["ReaderEngine.ts<br/>chunk queue, prefetch, word highlight"]
+    ENG["ReaderEngine.ts<br/>chunk queue, prefetch, word highlight,<br/>onSpeech events"]
     STAGE["Stage.tsx, AskBar.tsx<br/>cast picker, ask while reading"]
     PLAYER["AvatarPlayer.tsx, StageFace.tsx, FaceView.tsx<br/>mini / expanded face, loops, lip-sync video"]
     RF["readFace.ts, readLipSync.ts,<br/>clipFollow.ts"]
@@ -434,7 +434,7 @@ flowchart TB
     TOOLS["tools.ts<br/>TOOL_DEFS, TEXTBOOK_TOOL_DEFS,<br/>runTool, parseIntent"]
     SEC["sections.ts (tf-idf topic find)"]
     HF["handsFree.ts voice gate + echo floor<br/>speechGate.ts playing gate"]
-    SP["sentencePlayer.ts<br/>prefetch 3, start gate"]
+    SP["sentencePlayer.ts<br/>prefetch 3, start gate, onSpeech events<br/>wordEvents.ts (start / word / end)"]
     SG["startGate.ts"]
     FS["faceSync.ts + driftController.ts"]
     AVS["avatarStream.ts (MSE, fMP4)<br/>clipVideo.ts"]

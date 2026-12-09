@@ -20,11 +20,11 @@ Every feature below was checked against the code (main files in brackets). Paths
 | 10. Accounts, privacy & security | 15 |
 | 11. Public processing service (for clones) | 8 |
 | 12. Deployment & ops | 9 |
-| 13. Developer experience | 13 |
-| **Total** | **193** |
+| 13. Developer experience | 14 |
+| **Total** | **194** |
 
-By status: **180 works** and **13 partial or gap**. The partial ones are R15, V18, V20, T6, T12, T20, X6, E6, E10, E11 and C9. The real gaps are R7 (the #44 server position sync is missing from the code) and X12 (tables). Open issues and other known gaps are listed in the last section.
-Tests: the backend runs about 1,590 tests in 98 files (pytest, every provider faked). The frontend has about 675 `it`/`test` cases in 80 files (vitest).
+By status: **181 works** and **13 partial or gap**. The partial ones are R15, V18, V20, T6, T12, T20, X6, E6, E10, E11 and C9. The real gaps are R7 (the #44 server position sync is missing from the code) and X12 (tables). Open issues and other known gaps are listed in the last section.
+Tests: the backend runs about 1,590 tests in 98 files (pytest, every provider faked). The frontend runs about 880 tests in 93 files (vitest).
 
 ---
 
@@ -283,7 +283,7 @@ Same image with `PUBLIC_API=true` (entry `app.asgi:app`), Cloud Run service `tal
 |---|---|---|---|---|---|
 | DX1 | Backend tests | About 1,590 tests in 98 files, with every provider faked | pytest | works | [backend/tests] |
 | DX2 | Tests never call real Google | No GCP project by default, and real genai clients are blocked | — | works | [tests/conftest.py] |
-| DX3 | Frontend tests | About 676 cases in 80 files: fake socket, fake clock and fake media for barge-in, hands-free, lip-sync and tools. Plus `tsc` typecheck | vitest | works | [frontend/test] |
+| DX3 | Frontend tests | About 880 tests in 93 files: fake socket, fake clock and fake media for barge-in, hands-free, lip-sync and tools. Plus `tsc` typecheck | vitest | works | [frontend/test] |
 | DX4 | Offline pipeline | `scripts/run_all.py --plan` runs ingest_series, summaries, cast, segment, attribute, minor_voices, resegment, repersona, chunk_tts, index_vertex | Claude/Gemini, Vertex | works | [scripts/run_all.py, preprocess/*] |
 | DX5 | Spoiler eval harness | Questions at reader positions are answered by the real `/api/answer` and judged, with leak and accuracy reports | Claude judge, Gemini | works | [preprocess/eval_spoilers.py, data/eval] |
 | DX6 | API probes | Probe scripts for TTS, Realtime, Realtime turns, avatar, voice and secret, plus saved captures | Boson | works | [scripts/probe_*.py, scripts/captures] |
@@ -294,6 +294,7 @@ Same image with `PUBLIC_API=true` (entry `app.asgi:app`), Cloud Run service `tal
 | DX11 | Debug drawer | Backtick opens an event log plus a running estimate of the session's Boson spend (TTS, audio in/out, avatar) | — | works | [fe/ui/DebugDrawer.tsx, fe/spend.ts] |
 | DX12 | Degrade-gracefully setup | `.env.example` with a key/degrade table. Runs locally without GCP (BM25, Realtime answers). Vite dev proxy | — | works | [.env.example, README] |
 | DX13 | Voice and face layer on its own | `app.voiceface.standalone` serves only the voice and face routes (read aloud, Realtime keys, lip-sync, voices, faces, live faces) with no books loaded; needs only `BOSON_API_KEY`. [VOICE-AND-FACE.md](VOICE-AND-FACE.md) | FastAPI | works | [be/voiceface/standalone.py, tests/test_voiceface_standalone.py] |
+| DX14 | Speech events for a host app | Sentence or chunk start, each word as it is spoken, and the end, as a callback: `followWords` for any `<audio>`, `onSpeech` on the sentence speaker and on the reader engine. Nothing runs without a listener. [VOICE-AND-FACE.md](VOICE-AND-FACE.md#highlight-text-as-it-is-spoken) | word timestamps | works | [fe/talk/wordEvents.ts, talk/sentencePlayer.ts, reader/ReaderEngine.ts] |
 
 ---
 

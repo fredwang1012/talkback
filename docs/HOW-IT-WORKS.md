@@ -465,6 +465,10 @@ sequenceDiagram
 5. **Word highlighting**: `Reader.tsx` runs a `requestAnimationFrame` loop calling `engine.activeWord()` = the last
    timestamp whose `start ≤ audio.currentTime`; `BookText.Spoken` wraps that char range in `<mark class="word">`. No
    timestamps (non-English, or alignment failed) = the whole chunk is lit. Only the current chapter is in the DOM.
+   The same lookup is `talk/wordEvents.ts:wordAt`. For a host app the module also offers events instead of polling:
+   `ReaderEngine.onSpeech` and the sentence speaker's `onSpeech` hook report `start`, `word` and `end` for each chunk
+   or sentence, and `followWords` follows any `<audio>` element ([VOICE-AND-FACE.md](VOICE-AND-FACE.md#highlight-text-as-it-is-spoken)).
+   Nothing runs unless something listens; the reader page itself still polls.
 6. **Resume mid-sentence on a voice switch**: `applyVoices` finds entries whose voice differs
   (`voiceSwitch.staleIndexes`), refetches only those, and restarts the current chunk with `resume: true`: the old voice
    keeps playing until the new audio is ready, then `voiceSwitch.resumeTime` continues at the same word index in the
