@@ -1,6 +1,7 @@
 """app/voiceface is the voice and face layer (read aloud, lip-sync, faces, voices, realtime, live faces). It is meant to
 be reused without Talkback's books, so it may import shared plumbing but no book code, directly or through another
 module. These tests keep it that way."""
+import ast
 import importlib.util
 import json
 import subprocess
@@ -15,7 +16,8 @@ MOVED = ["boson", "tts_cache", "textnorm", "tts_lang", "delivery", "emotion", "m
          "live_avatar"]
 MOVED_ROUTES = ["voices", "realtime", "live", "clip", "avatar", "faces"]
 MOVED_DEPS = ["boson", "token_bucket", "tts_bucket", "clone_bucket", "avatar_bucket", "clip_bucket",
-              "live_avatar_bucket", "face_bucket", "boson_http_error", "rate_key", "require_access", "_SAFE_NAME"]
+              "live_avatar_bucket", "face_bucket", "boson_http_error", "rate_key", "require_access", "_SAFE_NAME",
+              "_lipsync_dir"]
 
 _PROBE = """
 import importlib, json, sys
@@ -45,6 +47,38 @@ def test_voiceface_imports_no_book_code():
     loaded = json.loads(out.stdout.strip().splitlines()[-1])
     outside = [m for m in loaded if not (m == "app.voiceface" or m.startswith("app.voiceface.")) and m not in ALLOWED_OUTSIDE]
     assert not outside, f"app.voiceface pulls in code from outside the layer: {outside}"
+
+
+def _is_module(name: str) -> bool:
+    base = BACKEND.joinpath(*name.split("."))
+    return base.with_suffix(".py").is_file() or (base / "__init__.py").is_file()
+
+
+def _imported_app_modules(path: Path) -> set[str]:
+    """Every app module a file imports, at any depth: the probe above only sees imports that run at import time, so
+    a `from ... import books` inside a function body would slip past it."""
+    parts = list(path.relative_to(BACKEND).with_suffix("").parts)
+    package = parts[:-1]   # the package a relative import starts from (the same for x.py and __init__.py)
+    found = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            found |= {a.name for a in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            base = package[:len(package) - (node.level - 1)] if node.level else []
+            base = ".".join(base + (node.module.split(".") if node.module else []))
+            found.add(base)
+            found |= {f"{base}.{a.name}" for a in node.names if _is_module(f"{base}.{a.name}")}
+    return {m for m in found if m == "app" or m.startswith("app.")}
+
+
+def test_no_import_in_the_package_reaches_book_code():
+    bad = {}
+    for path in sorted(PACKAGE.rglob("*.py")):
+        outside = sorted(m for m in _imported_app_modules(path)
+                         if not (m == "app.voiceface" or m.startswith("app.voiceface.")) and m not in ALLOWED_OUTSIDE)
+        if outside:
+            bad[str(path.relative_to(BACKEND))] = outside
+    assert not bad, f"imports from outside the layer (lazy ones count): {bad}"
 
 
 def test_old_paths_are_gone():

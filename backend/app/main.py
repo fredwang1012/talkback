@@ -102,8 +102,8 @@ class PortraitFiles(StaticFiles):
 
 app.mount("/portraits", PortraitFiles(directory=settings.data_dir / "portraits", check_dir=False), name="portraits")
 
-# The routes, in the order they were registered when they all lived here (FastAPI matches in order:
-# /api/voices/account before /api/voices/{voice_id}); the frontend mount below stays last.
+# FastAPI matches in order, so this order matters where two routes can match one request (/api/voices/account before
+# /api/voices/{voice_id}, inside the voices router); the frontend mount below stays last.
 for _routes in (health, library, realtime, tts, talk, speak, uploads, book_avatars, avatar, voices, live, faces,
                 face_detect, cast, clip):
     app.include_router(_routes.router)

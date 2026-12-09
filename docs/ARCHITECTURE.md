@@ -334,14 +334,14 @@ flowchart TB
   ELLM --> USAGE
 ```
 
-**The voice and face package (`backend/app/voiceface/`).** Everything that speaks or shows a face without needing a
-book lives in one package: the Boson client, the TTS cache and its text rules (`boson.py`, `tts_cache.py`,
+**The voice and face package (`backend/app/voiceface/`).** Everything that speaks or shows a face without reading a
+book's text lives in one package: the Boson client, the TTS cache and its text rules (`boson.py`, `tts_cache.py`,
 `textnorm.py`, `tts_lang.py`, `delivery.py`, `emotion.py`), the clip helpers (`mp3dur.py`, `mp4join.py`), the face and
 voice libraries (`faces.py`, `voices.py`), live faces (`live_avatar.py`), its own `deps.py` (the one Boson client,
-the rate limits of the calls that spend Boson credit, the rate key, the access gate) and its routes
+the rate limits of the voice and face routes, the rate key, the access gate) and its routes
 (`voiceface/routes/`: `speak`, `avatar`, `faces`, `voices`, `realtime`, `live`, `clip`). The package imports only
 itself and `app.config`, `app.users`, `app.ratelimit` and `app.usage`; book code imports the package, never the other
-way round (`tests/test_voiceface_boundary.py` fails if that changes). What needs a book or Gemini stays outside:
+way round (`tests/test_voiceface_boundary.py` fails if an import in the package breaks that). What needs a book or Gemini stays outside:
 `routes/tts.py` (read mode), `routes/book_avatars.py` (pre-rendered book clips), `routes/face_detect.py`,
 `ttschunks.py`, `voice_bake.py` and `cast.py`.
 

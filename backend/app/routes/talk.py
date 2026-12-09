@@ -1,4 +1,4 @@
-"""Talk mode: retrieval, answers (Gemini or the public API) and speaking them (Boson TTS).
+"""Talk mode: retrieval and answers (Gemini or the public API). Speaking them is voiceface/routes/speak.py.
 Logs as "app.main" (these lines were logged from main.py before the routers split, so they read the same)."""
 import json
 import logging

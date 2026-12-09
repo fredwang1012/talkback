@@ -8,7 +8,6 @@ from pydantic import BaseModel, Field, field_validator
 
 from .. import booklang, books, cast, deps, translate, users
 from ..voiceface import deps as vdeps
-from ..voiceface import deps as vdeps
 from ..voiceface import tts_cache, tts_lang, voices
 from ..voiceface.delivery import apply_speed
 from ..voiceface.boson import BosonError

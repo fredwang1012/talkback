@@ -1,5 +1,5 @@
 """Shared by the voice and face routes (and by the book routes that speak): the one Boson client, the rate limits of
-the calls that spend Boson credit, rate keys, the access gate and Boson error mapping. One instance of each, so a test
+the voice and face routes, rate keys, the access gate and Boson error mapping. One instance of each, so a test
 patching deps.<name> here reaches every route."""
 import re
 import secrets

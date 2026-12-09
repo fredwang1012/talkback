@@ -11,7 +11,6 @@ from google.auth import crypt, jwt
 
 from app import deps, indexes, main, users
 from app.voiceface import deps as vdeps
-from app.voiceface import deps as vdeps
 from app.voiceface import faces, voices
 from app.config import settings
 from app.ratelimit import TokenBucket

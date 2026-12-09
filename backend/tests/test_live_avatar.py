@@ -7,8 +7,7 @@ import json
 import httpx
 import pytest
 
-from app import deps
-from app.voiceface import deps as vdeps
+from app.ratelimit import TokenBucket
 from app.voiceface import deps as vdeps
 from app.voiceface import live_avatar
 from app.voiceface.routes import live as live_routes
@@ -32,7 +31,7 @@ def lk(monkeypatch):
     monkeypatch.setattr(settings, "livekit_api_secret", "secret-xyz")
     monkeypatch.setattr(settings, "boson_api_key", "k")
     monkeypatch.setattr(settings, "live_avatar_max_sessions", 2)
-    monkeypatch.setattr(vdeps, "live_avatar_bucket", deps.TokenBucket(100, 60))
+    monkeypatch.setattr(vdeps, "live_avatar_bucket", TokenBucket(100, 60))
     monkeypatch.setattr(live_avatar, "_sessions", {})
     state = {"created": [], "deleted": [], "create_status": 201, "n": 0}
 

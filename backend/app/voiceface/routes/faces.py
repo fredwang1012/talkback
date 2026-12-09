@@ -1,4 +1,4 @@
-"""The face library: upload, detect, list, delete, animate."""
+"""The face library: upload, list, delete, animate. (The face box, /api/faces/detect, is app/routes/face_detect.py.)"""
 import asyncio
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile

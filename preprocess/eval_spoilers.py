@@ -369,9 +369,11 @@ def app_client():
 
         from app import deps, main
         from app.ratelimit import TokenBucket
+        from app.voiceface import deps as vdeps
 
-        for name in ("answer_bucket", "retrieve_bucket", "tts_bucket"):
-            setattr(deps, name, TokenBucket(capacity=100_000, per_seconds=60))
+        for mod, name in ((deps, "answer_bucket"), (deps, "retrieve_bucket"), (vdeps, "tts_bucket")):
+            assert hasattr(mod, name), f"{mod.__name__} has no {name}"   # setattr would quietly add a bucket no route reads
+            setattr(mod, name, TokenBucket(capacity=100_000, per_seconds=60))
         _client = TestClient(main.app)
         _client.__enter__()  # keeps the portal (and its loop) open until the process exits
     return _client

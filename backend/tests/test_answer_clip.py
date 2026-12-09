@@ -8,7 +8,6 @@ import pytest
 
 from app import users
 from app.voiceface import deps as vdeps
-from app.voiceface import deps as vdeps
 from app.voiceface import mp4join
 from app.config import settings
 from app.voiceface.mp4join import Mp4Error, _boxes
