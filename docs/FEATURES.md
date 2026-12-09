@@ -20,11 +20,11 @@ Every feature below was checked against the code (main files in brackets). Paths
 | 10. Accounts, privacy & security | 15 |
 | 11. Public processing service (for clones) | 8 |
 | 12. Deployment & ops | 9 |
-| 13. Developer experience | 14 |
-| **Total** | **194** |
+| 13. Developer experience | 15 |
+| **Total** | **195** |
 
-By status: **181 works** and **13 partial or gap**. The partial ones are R15, V18, V20, T6, T12, T20, X6, E6, E10, E11 and C9. The real gaps are R7 (the #44 server position sync is missing from the code) and X12 (tables). Open issues and other known gaps are listed in the last section.
-Tests: the backend runs about 1,590 tests in 98 files (pytest, every provider faked). The frontend runs about 880 tests in 93 files (vitest).
+By status: **182 works** and **13 partial or gap**. The partial ones are R15, V18, V20, T6, T12, T20, X6, E6, E10, E11 and C9. The real gaps are R7 (the #44 server position sync is missing from the code) and X12 (tables). Open issues and other known gaps are listed in the last section.
+Tests: the backend runs about 1,590 tests in 98 files (pytest, every provider faked). The frontend runs about 890 tests in 95 files (vitest).
 
 ---
 
@@ -283,7 +283,7 @@ Same image with `PUBLIC_API=true` (entry `app.asgi:app`), Cloud Run service `tal
 |---|---|---|---|---|---|
 | DX1 | Backend tests | About 1,590 tests in 98 files, with every provider faked | pytest | works | [backend/tests] |
 | DX2 | Tests never call real Google | No GCP project by default, and real genai clients are blocked | — | works | [tests/conftest.py] |
-| DX3 | Frontend tests | About 880 tests in 93 files: fake socket, fake clock and fake media for barge-in, hands-free, lip-sync and tools. Plus `tsc` typecheck | vitest | works | [frontend/test] |
+| DX3 | Frontend tests | About 890 tests in 95 files: fake socket, fake clock and fake media for barge-in, hands-free, lip-sync and tools. Plus `tsc` typecheck | vitest | works | [frontend/test] |
 | DX4 | Offline pipeline | `scripts/run_all.py --plan` runs ingest_series, summaries, cast, segment, attribute, minor_voices, resegment, repersona, chunk_tts, index_vertex | Claude/Gemini, Vertex | works | [scripts/run_all.py, preprocess/*] |
 | DX5 | Spoiler eval harness | Questions at reader positions are answered by the real `/api/answer` and judged, with leak and accuracy reports | Claude judge, Gemini | works | [preprocess/eval_spoilers.py, data/eval] |
 | DX6 | API probes | Probe scripts for TTS, Realtime, Realtime turns, avatar, voice and secret, plus saved captures | Boson | works | [scripts/probe_*.py, scripts/captures] |
@@ -295,6 +295,7 @@ Same image with `PUBLIC_API=true` (entry `app.asgi:app`), Cloud Run service `tal
 | DX12 | Degrade-gracefully setup | `.env.example` with a key/degrade table. Runs locally without GCP (BM25, Realtime answers). Vite dev proxy | — | works | [.env.example, README] |
 | DX13 | Voice and face layer on its own | `app.voiceface.standalone` serves only the voice and face routes (read aloud, Realtime keys, lip-sync, voices, faces, live faces) with no books loaded; needs only `BOSON_API_KEY`. [VOICE-AND-FACE.md](VOICE-AND-FACE.md) | FastAPI | works | [be/voiceface/standalone.py, tests/test_voiceface_standalone.py] |
 | DX14 | Speech events for a host app | Sentence or chunk start, each word as it is spoken, and the end, as a callback: `followWords` for any `<audio>`, `onSpeech` on the sentence speaker and on the reader engine. Nothing runs without a listener. [VOICE-AND-FACE.md](VOICE-AND-FACE.md#highlight-text-as-it-is-spoken) | word timestamps | works | [fe/talk/wordEvents.ts, talk/sentencePlayer.ts, reader/ReaderEngine.ts] |
+| DX15 | Book-free talk hook | `useVoiceTalk`: the whole voice conversation (push-to-talk, hands-free, typed questions, lip-synced answers, replay) with no book; the host gives the context or the answer. `useTalk` is the Talkback wrapper, and the Realtime client takes its tools from the caller. Run without a book in tests only. [VOICE-AND-FACE.md](VOICE-AND-FACE.md#in-a-react-page-usevoicetalk) | Higgs Realtime, TTS, Avatar | works | [fe/talk/useVoiceTalk.ts, talk/useTalk.ts, talk/TalkClient.ts, test/talkBoundary.test.ts] |
 
 ---
 
@@ -302,8 +303,7 @@ Same image with `PUBLIC_API=true` (entry `app.asgi:app`), Cloud Run service `tal
 
 | What | State |
 |---|---|
-| Podcast-style avatar mini-player (corner player, expand/collapse) | open, not built |
-| Unified talk-while-reading screen (no Read/Talkback switch) | open, not built. Read-mode mic (T19) covers part of it |
+| One screen for reading and talking (no Read/Talkback switch) | open: the switch is still there. Talking from the reading screen (T19) and the face mini player (T25) cover most of it |
 | Non-English uploads: no word-level highlighting, and English-only sound effects, singing, rule-based whisper/shout and equation readings (L20) | partial |
 | Server-side reading-position sync. The code keeps the position only in the browser (localStorage), so it does not follow you to another browser or device | gap |
 | Demo mode is hard-wired to HP1, which clones do not have | gap |

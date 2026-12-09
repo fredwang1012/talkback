@@ -977,7 +977,7 @@ no sentence arrives within 15 s (`firstSentenceTimeoutMs`) and speaks sentences 
   chars, interrupted replies marked, narrator recaps and the turn in progress left out. Sent as `history` to
   `/api/answer` (backend accepts ≤ 8, `MAX_HISTORY_TURNS = 8`) and put in the user message as "The conversation so far
  (… not a source of story facts)"; the system prompt built from `reader_para` stays the only fact source.
-- Realtime: `historyProvider` seeds a new session with that character's turns; `useTalk.resetIfSpeakerChanged` drops the
+- Realtime: `historyProvider` seeds a new session with that character's turns; `useVoiceTalk.resetIfSpeakerChanged` drops the
   socket after a speaker switch once no answer is in progress, so each character's session holds only its own chat.
 - Chat is kept per book in memory + sessionStorage (`talkback:chat:<bookId>`, ≤ 50 messages); "Clear" also resets the
   Realtime conversation.

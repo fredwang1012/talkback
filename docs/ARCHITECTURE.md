@@ -428,7 +428,7 @@ flowchart TB
   end
 
   subgraph TALKF["talk/"]
-    UT["useTalk.ts<br/>wires client, controller, speaker"]
+    UT["useTalk.ts binds a book to<br/>useVoiceTalk.ts (no book): wires<br/>client, controller, speaker"]
     TC["TalkController.ts<br/>state machine, barge-in,<br/>server turns, quiz"]
     TCL["TalkClient.ts<br/>Boson Realtime WS, semantic_vad,<br/>response-id binding, captions"]
     TOOLS["tools.ts<br/>TOOL_DEFS, TEXTBOOK_TOOL_DEFS,<br/>runTool, parseIntent"]
@@ -1010,7 +1010,7 @@ noted. The cap columns show the deployed values; the code defaults are the safe 
 | `UPLOAD_ENRICH` | true | true | n/a | |
 | `AUTO_RECHUNK` | true | default | n/a | |
 | `MINOR_VOICES` | true | default | n/a | two stand-in voices for uncast speakers |
-| `UPLOAD_LLM` | `claude` (falls back to gemini without a key) | `gemini` | `gemini` | |
+| `UPLOAD_LLM` | `gemini` (`claude` needs `ANTHROPIC_API_KEY` and falls back to gemini when it cannot be used) | `gemini` | `gemini` | |
 | `UPLOAD_CONFIRM` | false | false | n/a | testing mode |
 | `UPLOAD_CONCURRENCY` | 24 | default | default | LLM calls per book |
 | `ENRICH_PARALLEL` | 1000 | default | n/a | uploads enriched at once |

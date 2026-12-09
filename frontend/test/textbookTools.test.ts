@@ -258,8 +258,9 @@ describe("session.update by book kind", () => {
     const tools = (sessionConfig("v", toolDefsFor("textbook")) as { session: { tools: { name: string }[] } }).session.tools;
     expect(names(tools)).toContain("find_topic");
     expect(names(tools)).not.toContain("show_cast");
-    const novel = (sessionConfig("v") as { session: { tools: { name: string }[] } }).session.tools;
+    const novel = (sessionConfig("v", toolDefsFor("novel")) as { session: { tools: { name: string }[] } }).session.tools;
     expect(names(novel)).toContain("show_cast");
+    expect((sessionConfig("v") as { session: { tools: unknown[] } }).session.tools).toEqual([]); // none of its own
   });
 });
 
