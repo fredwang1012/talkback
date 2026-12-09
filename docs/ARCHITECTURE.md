@@ -1010,7 +1010,7 @@ noted. The cap columns show the deployed values; the code defaults are the safe 
 | `UPLOAD_ENRICH` | true | true | n/a | |
 | `AUTO_RECHUNK` | true | default | n/a | |
 | `MINOR_VOICES` | true | default | n/a | two stand-in voices for uncast speakers |
-| `UPLOAD_LLM` | `claude` (falls back to gemini without a key) | `gemini` | `gemini` | |
+| `UPLOAD_LLM` | `gemini` (`claude` needs `ANTHROPIC_API_KEY` and falls back to gemini when it cannot be used) | `gemini` | `gemini` | |
 | `UPLOAD_CONFIRM` | false | false | n/a | testing mode |
 | `UPLOAD_CONCURRENCY` | 24 | default | default | LLM calls per book |
 | `ENRICH_PARALLEL` | 1000 | default | n/a | uploads enriched at once |

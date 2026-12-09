@@ -303,8 +303,7 @@ Same image with `PUBLIC_API=true` (entry `app.asgi:app`), Cloud Run service `tal
 
 | What | State |
 |---|---|
-| Podcast-style avatar mini-player (corner player, expand/collapse) | open, not built |
-| Unified talk-while-reading screen (no Read/Talkback switch) | open, not built. Read-mode mic (T19) covers part of it |
+| One screen for reading and talking (no Read/Talkback switch) | open: the switch is still there. Talking from the reading screen (T19) and the face mini player (T25) cover most of it |
 | Non-English uploads: no word-level highlighting, and English-only sound effects, singing, rule-based whisper/shout and equation readings (L20) | partial |
 | Server-side reading-position sync. The code keeps the position only in the browser (localStorage), so it does not follow you to another browser or device | gap |
 | Demo mode is hard-wired to HP1, which clones do not have | gap |
