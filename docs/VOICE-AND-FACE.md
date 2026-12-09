@@ -216,6 +216,12 @@ So far this hook has run without a book only in tests, with a fake socket and fa
 Only audio this server made can be lip-synced, and only with a face from this server's library. Without `face_id`,
 the face saved with that cloned voice is used.
 
+**One file for a whole answer.** `POST /api/clip/answer` with `{"sentences": [{"audio_url", "voice", "face_id"}],
+"speaker"}` joins the lip-sync clips already made for those sentences into one MP4 and returns it as a download. It
+never renders: if a sentence's clip is not in the cache the answer is 409. With `still` (a small raw picture) it puts
+the sentences' audio over that picture instead. `book_id` is optional; when given, the book is checked and its id goes
+into the file name.
+
 **Live faces** need the three LiveKit settings. `GET /api/live-avatar` lists the faces Boson offers (its presets only;
 a face of your own cannot be live). `POST /api/live-avatar/sessions` with `{"avatar_id"}` starts one and returns what
 the browser needs to join the room; `DELETE /api/live-avatar/sessions/{id}` ends it. Boson bills a live face for as
@@ -254,8 +260,6 @@ four small modules beside it (`app.config`, `app.users`, `app.ratelimit`, `app.u
   hook or the Realtime client starts loading book code.
 - **The turn controller still carries two Talkback features.** `talk/TalkController.ts` imports the quiz and the
   spoken-command parser from `talk/tools.ts`. Neither does anything unless a tool runner (`tools`) is passed.
-- **`POST /api/clip/answer`** (several lip-sync clips joined into one MP4) still takes a `book_id`. It is used for the
-  download's file name and the access check.
 - **Licence.** This repository is all rights reserved (see `LICENSE`), and parts of the frontend are adapted from an
   Apache-2.0 project (`frontend/THIRD_PARTY_NOTICES.md`). Using this code in another project needs the copyright
   holders' agreement.
