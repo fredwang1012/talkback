@@ -158,7 +158,47 @@ const ws = new WebSocket("wss://api.boson.ai/v1/realtime?model=higgs-realtime-1.
 ```
 
 Ask for a fresh key for every connection. Talkback's own client for that socket (microphone capture, turn detection,
-barge-in, playback) is `frontend/src/talk/TalkClient.ts` with `frontend/src/audio/`.
+barge-in, playback) is `frontend/src/talk/TalkClient.ts` with `frontend/src/audio/`. It declares only the tools it is
+given (`tools`, `setTools`); none by default.
+
+### In a React page: `useVoiceTalk`
+
+`frontend/src/talk/useVoiceTalk.ts` puts that client, the turn state machine, the sentence player, the face sync and
+the chat log behind one hook. It takes no book. You say who speaks and what an answer is drawn from:
+
+```tsx
+import { useVoiceTalk } from "./talk/useVoiceTalk";
+
+const talk = useVoiceTalk({
+  conversationId: "paper-42",                 // the chat is kept under this id
+  enabled: health?.boson_key_set ?? false,
+  health,                                     // GET /api/health
+  speakerId: "guide",
+  voiceFor: () => "marcus",
+  faceIdFor: () => faceId,                    // optional: lip-sync the answers on this face
+  retrieve: async (question, _position, _speaker, { history }) => ({
+    instructions: `Answer only from these passages:\n${await passagesFor(question, history)}`,
+  }),
+});
+// talk.pttDown() / talk.pttUp(), talk.ask("a typed question"), talk.setHandsFree(true), talk.stop()
+// talk.messages, talk.state, talk.caption, talk.speaking, talk.faceSync, talk.replay(id)
+```
+
+| Argument | What it is |
+|---|---|
+| `conversationId` | Names the conversation. The chat is saved in the browser under it; a new id starts a new chat and a new session. |
+| `retrieve` | Called for every question. Returns the `instructions` the Realtime session answers from. |
+| `answer` | Optional. Writes the answer itself, one sentence at a time. Used only when `/api/health` reports `answer_backend: "gemini"`, which the standalone server never does. |
+| `reader` | Optional. Something to pause while a question is asked and to resume afterwards (`isPlaying`, `pause`, `play`, `resumeAt`, ...). |
+| `sessionTools`, `tools` | Optional. The function tools declared to the session, and the function that runs one. None by default. |
+| `voiceFor`, `faceIdFor`, `narratorVoice`, `language`, `liveFace` | Who speaks, with which face, in which language. |
+
+What comes back is the same object Talkback's screens use (`TalkUi`, in the same file). Talkback's own
+`talk/useTalk.ts` is now a short wrapper that binds a book to this hook: `retrieve` calls `/api/retrieve`, `answer`
+calls `/api/answer`, and the tools follow the kind of book.
+
+So far this hook has run without a book only in tests, with a fake socket and fake audio
+(`frontend/test/voiceTalk.test.ts`).
 
 ## Show a face
 
@@ -208,10 +248,12 @@ four small modules beside it (`app.config`, `app.users`, `app.ratelimit`, `app.u
 
 ## Not separated yet
 
-- **The frontend.** The browser code that plays audio, follows word timings and drives a face lives in
-  `frontend/src/talk`, `frontend/src/audio` and `frontend/src/reader`. Its main hook, `talk/useTalk.ts`, still
-  expects a book. Until that is split, another app calls the HTTP routes above and brings its own player, or uses
-  the book-free pieces named above (`talk/wordEvents.ts`, `talk/sentencePlayer.ts`).
+- **The frontend is not a package.** The book-free hook (`talk/useVoiceTalk.ts`) and the pieces under it live in
+  this app's `frontend/src` and reach the server by relative URL through `frontend/src/api.ts`. Another app builds
+  inside this frontend or copies the files; `frontend/test/talkBoundary.test.ts` walks the imports and fails if the
+  hook or the Realtime client starts loading book code.
+- **The turn controller still carries two Talkback features.** `talk/TalkController.ts` imports the quiz and the
+  spoken-command parser from `talk/tools.ts`. Neither does anything unless a tool runner (`tools`) is passed.
 - **`POST /api/clip/answer`** (several lip-sync clips joined into one MP4) still takes a `book_id`. It is used for the
   download's file name and the access check.
 - **Licence.** This repository is all rights reserved (see `LICENSE`), and parts of the frontend are adapted from an

@@ -428,7 +428,7 @@ flowchart TB
   end
 
   subgraph TALKF["talk/"]
-    UT["useTalk.ts<br/>wires client, controller, speaker"]
+    UT["useTalk.ts binds a book to<br/>useVoiceTalk.ts (no book): wires<br/>client, controller, speaker"]
     TC["TalkController.ts<br/>state machine, barge-in,<br/>server turns, quiz"]
     TCL["TalkClient.ts<br/>Boson Realtime WS, semantic_vad,<br/>response-id binding, captions"]
     TOOLS["tools.ts<br/>TOOL_DEFS, TEXTBOOK_TOOL_DEFS,<br/>runTool, parseIntent"]
