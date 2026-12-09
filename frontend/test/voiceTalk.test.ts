@@ -29,6 +29,7 @@ vi.mock("../src/api", async (orig) => ({
 }));
 
 import { fetchRetrieve, streamAnswer } from "../src/api";
+import { TALK_COMMANDS } from "../src/talk/tools";
 import { useVoiceTalk, type VoiceTalkArgs } from "../src/talk/useVoiceTalk";
 import type { TalkUi } from "../src/talk/useTalk";
 
@@ -165,10 +166,19 @@ describe("useVoiceTalk: answers written by the host", () => {
     expect(latest.messages.map((m) => m.text)).toEqual(["quiz me", "Forty-two."]);
   });
 
-  it("runs the command instead when the host gives a tool runner", async () => {
+  it("a tool runner alone does not bring the commands: they are Talkback's and are passed in", async () => {
     const answer = forty();
     const tools = vi.fn(() => ({ ok: true, output: "Paused.", chip: null }));
     await mount({ retrieve: notes(), answer, tools: tools as never }, "gemini");
+    await act(async () => { latest.ask("quiz me"); await flush(); });
+    expect(tools).not.toHaveBeenCalled();
+    expect(answer).toHaveBeenCalledTimes(1);
+  });
+
+  it("runs the command when the host passes Talkback's commands and a tool runner", async () => {
+    const answer = forty();
+    const tools = vi.fn(() => ({ ok: true, output: "Paused.", chip: null }));
+    await mount({ retrieve: notes(), answer, tools: tools as never, commands: TALK_COMMANDS }, "gemini");
     await act(async () => { latest.ask("quiz me"); await flush(); });
     expect(tools).toHaveBeenCalledWith("quiz_me", {});
     expect(answer).not.toHaveBeenCalled();

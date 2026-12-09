@@ -429,9 +429,9 @@ flowchart TB
 
   subgraph TALKF["talk/"]
     UT["useTalk.ts binds a book to<br/>useVoiceTalk.ts (no book): wires<br/>client, controller, speaker"]
-    TC["TalkController.ts<br/>state machine, barge-in,<br/>server turns, quiz"]
+    TC["TalkController.ts<br/>state machine, barge-in,<br/>server turns, quiz (rules passed in)"]
     TCL["TalkClient.ts<br/>Boson Realtime WS, semantic_vad,<br/>response-id binding, captions"]
-    TOOLS["tools.ts<br/>TOOL_DEFS, TEXTBOOK_TOOL_DEFS,<br/>runTool, parseIntent"]
+    TOOLS["tools.ts<br/>TOOL_DEFS, TEXTBOOK_TOOL_DEFS,<br/>runTool, parseIntent, TALK_COMMANDS"]
     SEC["sections.ts (tf-idf topic find)"]
     HF["handsFree.ts voice gate + echo floor<br/>speechGate.ts playing gate"]
     SP["sentencePlayer.ts<br/>prefetch 3, start gate, onSpeech events<br/>wordEvents.ts (start / word / end)"]
@@ -470,10 +470,9 @@ flowchart TB
   UT --> SP
   UT --> FS
   UT --> CHAT
-  TC --> TOOLS
+  UT --> TOOLS
   TC --> HF
   TOOLS --> SEC
-  TCL --> TOOLS
   TCL --> CAP
   TCL --> PLAY
   TCL --> RT2

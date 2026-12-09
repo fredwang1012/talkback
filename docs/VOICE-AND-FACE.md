@@ -191,6 +191,7 @@ const talk = useVoiceTalk({
 | `answer` | Optional. Writes the answer itself, one sentence at a time. Used only when `/api/health` reports `answer_backend: "gemini"`, which the standalone server never does. |
 | `reader` | Optional. Something to pause while a question is asked and to resume afterwards (`isPlaying`, `pause`, `play`, `resumeAt`, ...). |
 | `sessionTools`, `tools` | Optional. The function tools declared to the session, and the function that runs one. None by default. |
+| `commands` | Optional. Talkback's spoken commands and quiz rules (`TALK_COMMANDS` in `talk/tools.ts`). With `tools`, a sentence such as "read chapter 2" is run as a command instead of asked. Left out, every sentence is a question. |
 | `voiceFor`, `faceIdFor`, `narratorVoice`, `language`, `liveFace` | Who speaks, with which face, in which language. |
 
 What comes back is the same object Talkback's screens use (`TalkUi`, in the same file). Talkback's own
@@ -257,9 +258,7 @@ four small modules beside it (`app.config`, `app.users`, `app.ratelimit`, `app.u
 - **The frontend is not a package.** The book-free hook (`talk/useVoiceTalk.ts`) and the pieces under it live in
   this app's `frontend/src` and reach the server by relative URL through `frontend/src/api.ts`. Another app builds
   inside this frontend or copies the files; `frontend/test/talkBoundary.test.ts` walks the imports and fails if the
-  hook or the Realtime client starts loading book code.
-- **The turn controller still carries two Talkback features.** `talk/TalkController.ts` imports the quiz and the
-  spoken-command parser from `talk/tools.ts`. Neither does anything unless a tool runner (`tools`) is passed.
+  hook, the turn controller or the Realtime client starts loading book code.
 - **Licence.** This repository is all rights reserved (see `LICENSE`), and parts of the frontend are adapted from an
   Apache-2.0 project (`frontend/THIRD_PARTY_NOTICES.md`). Using this code in another project needs the copyright
   holders' agreement.

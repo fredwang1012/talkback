@@ -7,7 +7,7 @@ import { TalkClient, type MicLike, type PlayerLike, type SocketLike } from "../s
 import {
   TalkController, type ReaderControl, type SessionEvent, type TalkSession, type TalkState, type ToolResult,
 } from "../src/talk/TalkController";
-import { runTool, type ToolActions, type ToolContext, type ToolOutcome } from "../src/talk/tools";
+import { TALK_COMMANDS, runTool, type ToolActions, type ToolContext, type ToolOutcome } from "../src/talk/tools";
 import { sessionTools } from "../src/talk/webSearch";
 
 // ---- the fake socket ----
@@ -180,7 +180,7 @@ function setup(opts: { playing?: boolean; gemini?: boolean; spoilers?: boolean; 
   const spoken: string[] = [];
   const asked: string[] = [];
   const talk = new TalkController({
-    session, reader, tools, onToolRun: (c) => chips.push(c), route: opts.route,
+    session, reader, tools, commands: TALK_COMMANDS, onToolRun: (c) => chips.push(c), route: opts.route,
     retrieve: async () => ({ instructions: "INSTR" }),
     ...(opts.gemini ? {
       answer: async (q: string, _p: number, _s: string, onSentence: (t: string) => void) => { asked.push(q); onSentence("An answer."); },

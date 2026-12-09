@@ -2,6 +2,7 @@ import { fetchRetrieve, streamAnswer } from "../api";
 import type { Health } from "../api";
 import type { LiveFace } from "./liveFace";
 import type { ReaderControl } from "./TalkController";
+import { TALK_COMMANDS } from "./tools";
 import type { BookKind, ToolRunner } from "./tools";
 import { useVoiceTalk } from "./useVoiceTalk";
 import type { TalkUi } from "./useVoiceTalk";
@@ -40,7 +41,8 @@ type Args = {
 /**
  * Owns the Talk session for the reader screen: the book-free conversation (`useVoiceTalk`) bound to a book. The book
  * gives the chat its name, the passages an answer is drawn from (/api/retrieve) or the answer itself (/api/answer),
- * and the tools the character may use: web_search only for a textbook, or a novel with spoilers on (B2).
+ * the tools the character may use (web_search only for a textbook, or a novel with spoilers on, B2), and the
+ * spoken commands and quiz that go with those tools.
  */
 export function useTalk({ bookId, spoilers = false, bookKind, bookLanguage, health, ...rest }: Args): TalkUi {
   const searchOn = health?.web_search !== false; // the server's WEB_SEARCH switch
@@ -50,6 +52,7 @@ export function useTalk({ bookId, spoilers = false, bookKind, bookLanguage, heal
     conversationId: bookId,
     sessionKey: bookKind,
     language: bookLanguage,
+    commands: TALK_COMMANDS,
     sessionTools: () => sessionTools(bookKind, spoilers, undefined, searchOn),
     retrieve: (query, para, speaker, opts) => fetchRetrieve(bookId, query, para, speaker, spoilers, { ...opts, webSearch: webSearchAllowed(bookKind, spoilers, searchOn) }),
     answer: (query, para, speaker, onSentence, signal, history, onSources) => streamAnswer(bookId, query, para, speaker, onSentence, signal, spoilers, history, onSources),

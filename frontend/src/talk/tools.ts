@@ -13,6 +13,7 @@
 import type { RecapScope } from "../api";
 import type { FlatChunk } from "../reader/position";
 import type { VoiceMode } from "../reader/castLogic";
+import type { TalkCommands } from "./TalkController";
 import { adjacentSection, findSectionByNumber, findSectionByTitle, findTopic, sectionAt, sectionEnd, titleNumber, titleText } from "./sections";
 
 export type Gender = "male" | "female";
@@ -643,3 +644,7 @@ export function parseIntent(text: string): Intent | null {
   if (/^(?:please )?(?:show|open|list)(?: me)? the (?:cast|characters|voices)(?: panel)?$/.test(t) || /^who(?:'s| is) in the cast$/.test(t)) return { name: "show_cast", args: {} };
   return null;
 }
+
+/** The spoken commands and the quiz rules above, in the shape the turn controller takes them (`TalkDeps.commands`):
+ * the controller imports nothing from this file, so whoever has a book passes them in (useTalk). */
+export const TALK_COMMANDS: TalkCommands = { parseIntent, quizQuestions: QUIZ_QUESTIONS, endsQuiz, quizTurnInstructions, quizGeminiQuery };
