@@ -95,6 +95,7 @@ paragraph, and a summary only if it covers no more than that.
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): deployment, modules, sequence diagrams, data model, configuration.
 - [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md): how each feature works, step by step.
+- [docs/VOICE-AND-FACE.md](docs/VOICE-AND-FACE.md): using the voice and face layer on its own, without the books.
 - [docs/DEPLOY.md](docs/DEPLOY.md): the Cloud Run deployment (not needed to run locally).
 
 ```
