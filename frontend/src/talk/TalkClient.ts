@@ -5,8 +5,7 @@ import type { AnswerMode } from "./answerMode";
 import { splitMarker } from "./emotionMarker";
 import type { SentenceSpeaker } from "./sentencePlayer";
 import { takeSentences } from "./sentences";
-import { TOOL_DEFS } from "./tools";
-import { sourcesFromSearchOutput } from "./webSearch";
+import { sourcesFromSearchOutput } from "./searchSources";
 
 /** The Realtime model (A6): the 1.5 preview by default (live-checked with our exact session config). `?rt=higgs-realtime`
  * on the page URL picks another for an A/B. If the preview is refused, the page drops to the stable model for good. */
@@ -139,8 +138,9 @@ export interface TalkClientDeps {
   voiceChangeWaitMs?: number;
   /** Waits between retries when Boson refuses a connection with close code 1013 (concurrency limit). */
   backoffMs?: number[];
-  /** The tools declared to the session (#72): the client function tools, plus Boson's server-side web_search when the
-   * book allows it (webSearch.sessionTools); `[]` declares none. `setTools` changes them for the next turn. */
+  /** The tools declared to the session (#72), given by whoever builds the client: Talkback passes its reader tools,
+   * plus Boson's server-side web_search when the book allows it (webSearch.sessionTools). Left out, none are
+   * declared. `setTools` changes them for the next turn. */
   tools?: readonly unknown[];
   /**
    * B1: "text" (default): the model writes the answer (output_modalities ["text"]) and `createSpeaker`'s sentence
@@ -162,7 +162,7 @@ class SupersededError extends Error {}
 
 export type SessionOptions = { model?: string; turnDetection?: Record<string, unknown> | null; language?: string | null; textOutput?: boolean };
 
-export function sessionConfig(voice: string, tools: readonly unknown[] = TOOL_DEFS, opts: SessionOptions = {}): ClientEvent {
+export function sessionConfig(voice: string, tools: readonly unknown[] = [], opts: SessionOptions = {}): ClientEvent {
   return {
     type: "session.update",
     session: {
@@ -268,7 +268,7 @@ export class TalkClient implements TalkSession {
 
   constructor(deps: TalkClientDeps) {
     this.d = { cancelWaitMs: 2000, voiceChangeWaitMs: 3000, backoffMs: [1000, 2000, 4000], ...deps };
-    this.tools = deps.tools ?? TOOL_DEFS;
+    this.tools = deps.tools ?? [];
     this.player = deps.createPlayer((speaking) => this.onSpeaking(speaking));
     this.mic = deps.createMic((b64) => this.onMicChunk(b64), deps.onLevel);
     this.speaker = deps.answerMode !== "audio" && deps.createSpeaker ? deps.createSpeaker((on) => this.onSentencePlaying(on)) : null;

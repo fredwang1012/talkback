@@ -8,6 +8,7 @@ import {
   TalkController, type ReaderControl, type SessionEvent, type TalkSession, type TalkState, type ToolResult,
 } from "../src/talk/TalkController";
 import { runTool, type ToolActions, type ToolContext, type ToolOutcome } from "../src/talk/tools";
+import { sessionTools } from "../src/talk/webSearch";
 
 // ---- the fake socket ----
 
@@ -61,8 +62,8 @@ const functionCallDone = (ws: FakeSocket, call: { call_id: string; name: string;
 };
 
 describe("TalkClient tools (fake socket)", () => {
-  it("declares the client function tools in session.update; the default (novel) set has no web_search", async () => {
-    const { ws } = await openClient();
+  it("declares the tools it is given in session.update; Talkback's spoiler-safe novel set has no web_search", async () => {
+    const { ws } = await openClient({ tools: sessionTools("novel", false) }); // what useTalk passes
     const cfg = ws.sent[0];
     expect(cfg.type).toBe("session.update");
     expect(cfg.session.tool_choice).toBe("auto");
@@ -70,6 +71,11 @@ describe("TalkClient tools (fake socket)", () => {
     expect(names).toContain("function:jump_to");
     expect(names).toContain("function:read_chapter");
     expect(JSON.stringify(cfg.session.tools)).not.toContain("web_search"); // webSearch.sessionTools adds it for textbooks / spoilers on
+  });
+
+  it("declares no tools when it is given none: the tools belong to whoever builds the client", async () => {
+    const { ws } = await openClient();
+    expect(ws.sent[0].session.tools).toEqual([]);
   });
 
   it("a response ending in a client function call becomes a tool-call event, not a finished answer", async () => {

@@ -9,7 +9,6 @@
  * `sourcesFromSearchOutput` reads the links out of that result for the chat (the docs say the format is unstable, so
  * it is best effort and never throws).
  */
-import { cleanSources, type Source } from "../api";
 import { toolDefsFor, type BookKind } from "./tools";
 
 /** The open-web form. `allowed_domains` is left out on purpose: the docs warn a scoped search often returns little or nothing. */
@@ -39,26 +38,4 @@ export function sessionTools(kind: BookKind | undefined, spoilers: boolean, loca
   return webSearchAllowed(kind, spoilers, serverOn) ? [...fns, webSearchTool(locale)] : fns;
 }
 
-/**
- * Links in a web_search result. Live (captured 2026-10-24) each result is a numbered block:
- * "[1] Title", then the URL on its own line, then an excerpt. Any http(s) URL in the text counts; its title is the
- * "[n] ..." line just before it, else the host. At most `MAX_SOURCES`, deduplicated (cleanSources).
- */
-export function sourcesFromSearchOutput(output: unknown): Source[] {
-  if (typeof output !== "string" || !output.trim()) return [];
-  const raw: { uri: string; title: string }[] = [];
-  let title = "";
-  for (const line of output.split(/\r?\n/)) {
-    const t = line.trim();
-    const numbered = /^\[\d+\]\s*(.+)$/.exec(t);
-    if (numbered) { title = numbered[1].trim(); continue; }
-    const md = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/.exec(t);
-    if (md) { raw.push({ uri: md[2], title: md[1].trim() }); title = ""; continue; }
-    const url = /https?:\/\/[^\s<>"'\])]+/.exec(t);
-    if (!url) continue;
-    const bare = url[0].replace(/[.,;:]+$/, "");
-    raw.push({ uri: bare, title: t === bare ? title : title || "" });
-    title = "";
-  }
-  return cleanSources(raw);
-}
+export { sourcesFromSearchOutput } from "./searchSources";
