@@ -93,7 +93,7 @@ def is_english(code: str | None) -> bool:
 
 def is_cjk(code: str | None) -> bool:
     """Written without spaces between words (Chinese, Japanese)."""
-    return code in ("zho", "cmn", "jpn")
+    return tts_lang.is_cjk(code)
 
 
 _CJK_WORDY = re.compile(r"[぀-ヿ㐀-䶿一-鿿]")

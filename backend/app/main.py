@@ -10,7 +10,7 @@ from . import books, gemini, indexes, processing, users
 from .voiceface import deps as vdeps
 from .config import settings
 from .routes import book_avatars, cast, face_detect, health, library, talk, tts, uploads
-from .voiceface.routes import avatar, clip, faces, live, realtime, speak, voices
+from .voiceface.routes import avatar, clip, faces, live, read, realtime, speak, voices
 from .uploadlimit import UploadSizeLimit
 
 
@@ -104,7 +104,7 @@ app.mount("/portraits", PortraitFiles(directory=settings.data_dir / "portraits",
 
 # FastAPI matches in order, so this order matters where two routes can match one request (/api/voices/account before
 # /api/voices/{voice_id}, inside the voices router); the frontend mount below stays last.
-for _routes in (health, library, realtime, tts, talk, speak, uploads, book_avatars, avatar, voices, live, faces,
+for _routes in (health, library, realtime, tts, talk, speak, read, uploads, book_avatars, avatar, voices, live, faces,
                 face_detect, cast, clip):
     app.include_router(_routes.router)
 

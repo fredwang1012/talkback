@@ -236,7 +236,7 @@ The spoken word highlight covers a whole formula while any of its words is spoke
 **Spoken form** (`ttschunks.equation_tts_text`): "Equation 3 point 4: <spoken>." when Gemini read it; else the
 extracted text if not garbled; else just "Equation 3 point 4.". Inline formulas: `spoken_text` replaces the garbled
 span with its reading (≤ 120 chars) inside the sentence, and the chunker measures the 280-char limit on the spoken
-form (`_fit_pieces`). `tts_cache.align_timestamps` maps each spoken word of the reading back to the formula's
+form (`sentences._fit`). `tts_cache.align_timestamps` maps each spoken word of the reading back to the formula's
 character span.
 
 **Fallbacks.** No Gemini (no `GCP_PROJECT` or `GEMINI_API_KEY`): pictures only, or the public service on a clone
@@ -315,7 +315,7 @@ uses two voices; `/api/tts` swaps the book's tag prefix for the cast's choice on
 
 ### 5.3 Chunk-rules versioning and auto-upgrade
 
-`ttschunks.CHUNK_RULES_VERSION = 2` (1 = expressive tags and singing, 2 = sneeze/humming); `Book.chunk_rules` stamps the version a
+`ttschunks.CHUNK_RULES_VERSION = 3` (1 = expressive tags and singing, 2 = sneeze/humming, 3 = the 280 limit bounds the spoken text); `Book.chunk_rules` stamps the version a
 book was chunked with (missing = 0). `books.load_book` queues `_upgrade` on a single background thread when a book is
 older (`AUTO_RECHUNK=true`), and `main._warm_up` queues every book at startup (`schedule_all_upgrades`). The upgrade
 re-parses book.json fresh (never the shared cached object), re-chunks (keeping segment styles), and saves under the
@@ -1320,7 +1320,7 @@ answers"). Answers, translation and face detection stay on `GEMINI_MODEL` (2.5 F
 | Public per-book / total / per-IP / answers | `PUBLIC_*_CAP_USD` | $1.5 / $10 / $2 per day / $2 per day | $1000 each |
 | Public grounded per day | `PUBLIC_GROUNDED_DAILY_CAP` | 50 | 50 |
 | Public face boxes per day | `FACE_DAILY_CALLS` | 100 | 100 |
-| Rate limits (per account/IP, per minute) | `deps.py`, `voiceface/deps.py` TokenBuckets | token 10, TTS misses 120, clone 5, answer 20, retrieve 30, uploads 6, describe 12, avatar renders 12, faces 10, face detect 12 | same |
+| Rate limits (per account/IP, per minute) | `deps.py`, `voiceface/deps.py` TokenBuckets | token 10, TTS misses 120, clone 5, answer 20, retrieve 30, uploads 6, describe 12, avatar renders 12, faces 10, face detect 12, read chunks 30 | same |
 
 - **Spend ledger**: `enrich/spend.py` keeps cumulative enrichment dollars in `data/usage/upload_spend.json`
  (`total_usd`, `by_provider`, `books`), totals in memory (caps act at once), flushed atomically off the event loop
