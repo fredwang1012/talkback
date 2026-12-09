@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
 from .. import books, deps, indexes, ingest_upload, processing, users
+from ..voiceface import deps as vdeps
 from ..config import settings
 from ..enrich import describe as describe_book
 from ..enrich import pipeline as enrich_pipeline
@@ -36,12 +37,12 @@ def equation_picture(book_id: str, eq_id: str):
     return FileResponse(path, media_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
 
 
-@router.post("/api/books/upload", status_code=202, dependencies=[Depends(deps.require_access)])
+@router.post("/api/books/upload", status_code=202, dependencies=[Depends(vdeps.require_access)])
 async def upload_book(request: Request, background: BackgroundTasks, file: UploadFile = File(...),
                       title: str = Form(..., min_length=1, max_length=120),
                       author: str = Form("", max_length=120),
                       kind: Literal["auto", "novel", "textbook"] = Form("auto")):
-    if not deps.upload_bucket.allow(deps.rate_key(request)):
+    if not deps.upload_bucket.allow(vdeps.rate_key(request)):
         raise HTTPException(429, "Too many uploads; wait a moment.")
     token = processing._ingest_guard.acquire()  # no await between the check and the hold
     if token is None:
@@ -91,7 +92,7 @@ async def upload_book(request: Request, background: BackgroundTasks, file: Uploa
     return {"book_id": book_id, "status": "processing"}
 
 
-@router.post("/api/books/describe", dependencies=[Depends(deps.require_access)])
+@router.post("/api/books/describe", dependencies=[Depends(vdeps.require_access)])
 async def describe_upload(request: Request, file: UploadFile = File(...)):
     """Title and author for the Add book form, read from the chosen file (#83). Nothing is stored.
 
@@ -100,7 +101,7 @@ async def describe_upload(request: Request, file: UploadFile = File(...)):
     structure, up to the upload cap); parsing runs under a small global limit (429 when full) with a timeout.
     """
     users.require_account("Sign in to add books.")
-    if not deps.describe_bucket.allow(deps.rate_key(request)):
+    if not deps.describe_bucket.allow(vdeps.rate_key(request)):
         raise HTTPException(429, "Too many files at once; type the title for now.")
     ext = Path(file.filename or "").suffix.lower()
     if ext not in (".pdf", ".txt"):
@@ -139,7 +140,7 @@ def book_status(book_id: str):
     return st
 
 
-@router.post("/api/books/{book_id}/enrich", status_code=202, dependencies=[Depends(deps.require_access)])
+@router.post("/api/books/{book_id}/enrich", status_code=202, dependencies=[Depends(vdeps.require_access)])
 async def start_enrichment(book_id: str, background: BackgroundTasks):
     """Start the character processing: after the reader confirmed it (testing mode, UPLOAD_CONFIRM), or again after it
     was interrupted, failed or stopped by a spending cap (status "error" / "refused"; only for an upload the caller owns;
@@ -185,7 +186,7 @@ class KindBody(BaseModel):
     kind: Literal["novel", "textbook"]
 
 
-@router.post("/api/books/{book_id}/kind", status_code=202, dependencies=[Depends(deps.require_access)])
+@router.post("/api/books/{book_id}/kind", status_code=202, dependencies=[Depends(vdeps.require_access)])
 async def change_kind(book_id: str, body: KindBody, background: BackgroundTasks):
     """Move an uploaded book between the Novels and Textbooks shelves.
 
@@ -243,7 +244,7 @@ async def change_kind(book_id: str, body: KindBody, background: BackgroundTasks)
         processing._kind_claims.discard(book_id)
 
 
-@router.delete("/api/books/{book_id}", status_code=202, dependencies=[Depends(deps.require_access)])
+@router.delete("/api/books/{book_id}", status_code=202, dependencies=[Depends(vdeps.require_access)])
 async def delete_book(book_id: str, background: BackgroundTasks):
     """Really remove an uploaded book: its Vertex datapoints, folder, original file and caches. Owner only.
 

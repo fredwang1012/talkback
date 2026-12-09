@@ -3,9 +3,11 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app import deps, faces, main, voices
-from app.routes import avatar as avatar_routes
-from app.boson import BosonClient
+from app import main
+from app.voiceface import deps as vdeps
+from app.voiceface import faces, voices
+from app.voiceface.routes import avatar as avatar_routes
+from app.voiceface.boson import BosonClient
 from app.config import settings
 from app.ratelimit import TokenBucket
 from tests.test_faces import KEY, PNG
@@ -18,8 +20,8 @@ def stream_env(tmp_path, monkeypatch, *, fail_after=None, status=200, headers=No
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     monkeypatch.setattr(settings, "access_token", "")
     monkeypatch.setattr(settings, "boson_api_key", "k" * 20)   # dummy: Boson is mocked below
-    monkeypatch.setattr(deps, "avatar_bucket", TokenBucket(1000, 60))
-    monkeypatch.setattr("app.boson.MAX_RETRIES", 0)
+    monkeypatch.setattr(vdeps, "avatar_bucket", TokenBucket(1000, 60))
+    monkeypatch.setattr("app.voiceface.boson.MAX_RETRIES", 0)
     voices.save_voice("me", "voice_abc")
     faces.create_face(PNG, "me", voice="voice_abc")
     (tmp_path / "cache" / "tts").mkdir(parents=True)
@@ -39,7 +41,7 @@ def stream_env(tmp_path, monkeypatch, *, fail_after=None, status=200, headers=No
                                                           "message": "busy"}}, headers=headers or {})
         return httpx.Response(200, content=gen(), headers={"X-Video-Id": "video_9", "Content-Type": "video/mp4"})
 
-    monkeypatch.setattr(deps, "boson", BosonClient(transport=httpx.MockTransport(handler)))
+    monkeypatch.setattr(vdeps, "boson", BosonClient(transport=httpx.MockTransport(handler)))
     return TestClient(main.app), calls, tmp_path / "cache" / "avatar" / "talk"
 
 
@@ -92,7 +94,7 @@ def test_stream_validation_gating_and_rate_limit(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "access_token", "letmein")
     assert client.post("/api/avatar/stream", json=BODY).status_code == 401
     assert client.post("/api/avatar/stream", json=BODY, headers={"X-Talkback-Token": "letmein"}).status_code == 200
-    monkeypatch.setattr(deps, "avatar_bucket", TokenBucket(0, 60))
+    monkeypatch.setattr(vdeps, "avatar_bucket", TokenBucket(0, 60))
     (tmp_path / "cache" / "avatar" / "talk").joinpath(*[]).mkdir(exist_ok=True)
     for f in (tmp_path / "cache" / "avatar" / "talk").glob("*.mp4"):
         f.unlink()
@@ -159,7 +161,7 @@ def test_stalled_upstream_is_cut_off_by_the_overall_deadline(tmp_path, monkeypat
     def handler(req):
         return httpx.Response(200, content=stalling(), headers={"X-Video-Id": "v"})
 
-    monkeypatch.setattr(deps, "boson", BosonClient(transport=httpx.MockTransport(handler)))
+    monkeypatch.setattr(vdeps, "boson", BosonClient(transport=httpx.MockTransport(handler)))
     import time
     t = time.monotonic()
     with pytest.raises(Exception):

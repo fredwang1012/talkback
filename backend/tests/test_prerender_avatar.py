@@ -4,7 +4,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "preprocess"))
 import prerender_avatar as pa  # noqa: E402
 
-from app import tts_cache  # noqa: E402
+from app.voiceface import tts_cache  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.schema import Book, Paragraph, Section, TtsChunk  # noqa: E402
 

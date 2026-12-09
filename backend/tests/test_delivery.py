@@ -7,10 +7,10 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "preprocess"))
 from chunk_tts import MAX_CHARS, build_tts_text, chunk_paragraph  # noqa: E402
 
-from app.delivery import apply_styles, detect_style, laughter_at, strip_tag_residue, with_laughter  # noqa: E402
+from app.voiceface.delivery import apply_styles, detect_style, laughter_at, strip_tag_residue, with_laughter  # noqa: E402
 from app.enrich.segment import SegItem, SegResult, validate_segments  # noqa: E402
 from app.schema import Book, Character, Narrator, Paragraph, Section, Segment  # noqa: E402
-from app.tts_cache import align_timestamps  # noqa: E402
+from app.voiceface.tts_cache import align_timestamps  # noqa: E402
 
 
 def segs(*parts):
@@ -164,7 +164,7 @@ def test_enrich_segment_schema_accepts_style():
 # ---------- natural reading speed (#78) ----------
 
 def test_apply_speed_puts_the_tag_first_and_keeps_the_rest():
-    from app.delivery import apply_speed
+    from app.voiceface.delivery import apply_speed
     text = "<|prosody:pitch_low|><|style:whispering|><|prosody:pause|>Hello there."
     out = apply_speed(text, "slow")
     assert out == "<|prosody:speed_slow|>" + text
@@ -172,13 +172,13 @@ def test_apply_speed_puts_the_tag_first_and_keeps_the_rest():
 
 
 def test_apply_speed_none_is_identity_and_replaces_a_voice_speed_tag():
-    from app.delivery import apply_speed
+    from app.voiceface.delivery import apply_speed
     assert apply_speed("Hi.", None) == "Hi."
     assert apply_speed("<|prosody:speed_fast|>Hi.", "slow") == "<|prosody:speed_slow|>Hi."
 
 
 def test_apply_speed_rejects_unknown_values():
     import pytest
-    from app.delivery import apply_speed
+    from app.voiceface.delivery import apply_speed
     with pytest.raises(ValueError):
         apply_speed("Hi.", "warp")

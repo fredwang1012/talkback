@@ -2,12 +2,17 @@
 
 The answer model starts each sentence with a feeling in square brackets ("[sadness] I miss him."). `split_marker`
 removes it (and any stray marker) so it never reaches the screen or the TTS as words, and keeps it only when it is one
-of the emotions the books already use (schema.EMOTIONS). The TTS then gets it as a Boson delivery tag.
+of the emotions the books already use (EMOTIONS, below). The TTS then gets it as a Boson delivery tag.
 """
 import re
-from typing import AsyncIterator
+from typing import AsyncIterator, Literal
 
-from .schema import EMOTIONS
+Emotion = Literal[
+    "elation", "amusement", "enthusiasm", "determination", "pride", "contentment",
+    "affection", "relief", "contemplation", "confusion", "surprise", "awe", "longing",
+    "anger", "fear", "disgust", "bitterness", "sadness", "shame", "helplessness",
+]
+EMOTIONS: tuple[str, ...] = Emotion.__args__  # type: ignore[attr-defined]
 
 _OPEN, _CLOSE = re.escape("[［【"), re.escape("]］】")
 # a leading marker: [sadness], [Emotion: fear], ［surprise］, or the Boson form <|emotion:fear|>

@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from app.mp3dur import mp3_seconds
+from app.voiceface.mp3dur import mp3_seconds
 
 # 32 kbit/s, 24 kHz, mono MPEG-2 L3 frame: header FF F3 44 C4, 576 samples -> 96 bytes, 24 ms
 FRAME = bytes([0xFF, 0xF3, 0x44, 0xC4]) + b"\x00" * 92

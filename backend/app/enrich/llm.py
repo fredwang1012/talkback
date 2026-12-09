@@ -15,7 +15,7 @@ from pydantic import BaseModel
 from .. import gemini
 from .. import pacer as pacing
 from ..config import settings
-from ..gcp import usage as usage_log
+from .. import usage as usage_log
 
 log = logging.getLogger("talkback.enrich")
 T = TypeVar("T", bound=BaseModel)

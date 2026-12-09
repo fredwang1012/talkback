@@ -8,7 +8,7 @@ from google.genai import types
 from .. import gemini, pacer, websearch
 from ..config import settings
 from ..ttschunks import ends_with_abbreviation
-from . import usage
+from .. import usage
 
 log = logging.getLogger(__name__)
 

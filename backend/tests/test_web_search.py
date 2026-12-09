@@ -228,7 +228,7 @@ def run_answerer(models, **kw):
 
 
 def test_answerer_adds_the_search_tool_only_when_asked(monkeypatch):
-    from app.gcp import usage
+    from app import usage
     recs = []
     monkeypatch.setattr(usage, "record", lambda kind, model, **c: recs.append(c))
     u = SimpleNamespace(prompt_token_count=10, candidates_token_count=5)
@@ -250,7 +250,7 @@ def test_answerer_adds_the_search_tool_only_when_asked(monkeypatch):
 
 
 def test_answerer_falls_back_to_ungrounded_when_the_tool_fails(monkeypatch):
-    from app.gcp import usage
+    from app import usage
     recs = []
     monkeypatch.setattr(usage, "record", lambda kind, model, **c: recs.append(c))
     u = SimpleNamespace(prompt_token_count=10, candidates_token_count=5)

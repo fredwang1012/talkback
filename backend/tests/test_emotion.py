@@ -5,7 +5,8 @@ import json
 
 import pytest
 
-from app import deps, emotion, multilingual, public_api, public_client, tts_cache
+from app import deps, multilingual, public_api, public_client
+from app.voiceface import emotion, tts_cache
 from app.routes import talk as talk_routes
 from app.personas import (ANSWER_EMOTION_RULE, LANGUAGE_RULE, REALTIME_EMOTION_RULE, READER_TONE_RULE,
                           build_answer_prompt, build_instructions)

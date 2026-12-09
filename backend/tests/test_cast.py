@@ -3,7 +3,8 @@ import json
 
 import pytest
 
-from app import cast, faces, main
+from app import cast, main
+from app.voiceface import faces
 from app.config import settings
 from app.ratelimit import TokenBucket
 from tests.test_api import env  # noqa: F401  (fixture)

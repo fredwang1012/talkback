@@ -1,4 +1,4 @@
-"""Avatars: pre-rendered book clips and lip-sync renders (clip and stream)."""
+"""Lip-sync renders of one answer sentence: the whole clip, or streamed as it is made."""
 import asyncio
 import base64
 import hashlib
@@ -9,38 +9,17 @@ from contextlib import AsyncExitStack
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from .. import books, deps, faces, users, voices
+from .. import deps
+from .. import faces, voices
 from ..boson import BosonError
-from ..config import settings
+from ...config import settings
 from ..mp3dur import mp3_seconds
 
 
 router = APIRouter()
-
-
-def _avatar_dir(book_id: str) -> Path:
-    return settings.data_dir / "cache" / "avatar" / book_id
-
-
-def _guard_avatar_book(book_id: str) -> None:
-    """Book clips live in cache/avatar/<book id>, next to the shared lip-sync folder "talk". With PER_USER only real,
-    visible books get that far, so no book id can reach another account's clips through a reserved folder name."""
-    users.guard_book(book_id)
-    if settings.per_user and (book_id in ("talk", "books") or books.load_book(book_id) is None):
-        raise HTTPException(404, "Book not found")
-
-
-@router.get("/api/avatars/{book_id}")
-def list_avatars(book_id: str):
-    """Chunk ids that have a pre-rendered avatar clip, so the reader only asks for clips that exist."""
-    if not deps._SAFE_NAME.match(book_id):
-        raise HTTPException(404, "Book not found")
-    _guard_avatar_book(book_id)
-    d = _avatar_dir(book_id)
-    return sorted(p.stem for p in d.glob("*.mp4")) if d.is_dir() else []
 
 
 _TTS_URL = re.compile(r"^/media/tts/([0-9a-f]{64})\.mp3$")
@@ -213,14 +192,3 @@ async def lipsync_stream(req: LipSyncRequest, request: Request):
         if not handed_off:
             await stack.aclose()
             _release_avatar_key(key)
-
-
-@router.get("/api/avatar/{chunk_id}")
-def avatar(chunk_id: str, book: str):
-    if not (deps._SAFE_NAME.match(chunk_id) and deps._SAFE_NAME.match(book)):
-        raise HTTPException(404, "No avatar clip")
-    _guard_avatar_book(book)
-    path = _avatar_dir(book) / f"{chunk_id}.mp4"
-    if not path.is_file():
-        raise HTTPException(404, "No avatar clip for this line")
-    return FileResponse(path, media_type="video/mp4")

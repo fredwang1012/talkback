@@ -3,12 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-Emotion = Literal[
-    "elation", "amusement", "enthusiasm", "determination", "pride", "contentment",
-    "affection", "relief", "contemplation", "confusion", "surprise", "awe", "longing",
-    "anger", "fear", "disgust", "bitterness", "sadness", "shame", "helplessness",
-]
-EMOTIONS: tuple[str, ...] = Emotion.__args__  # type: ignore[attr-defined]
+from .voiceface.emotion import EMOTIONS, Emotion  # noqa: F401  (the list lives with the voice layer; re-exported here)
 
 
 class ChatTurn(BaseModel):
@@ -36,7 +31,7 @@ class Segment(BaseModel):
     speaker: str  # character id or "narrator"
     text: str
     emotion: Emotion | None = None
-    style: Literal["whispering", "shouting"] | None = None  # Boson style tag; rule-detected (app/delivery.py) or LLM
+    style: Literal["whispering", "shouting"] | None = None  # Boson style tag; rule-detected (app/voiceface/delivery.py) or LLM
 
 
 class TtsChunk(BaseModel):
@@ -149,5 +144,5 @@ class Book(BaseModel):
     @field_validator("language")
     @classmethod
     def _known_language(cls, v: str) -> str:  # a code Boson does not know would fail every TTS request
-        from .tts_lang import valid
+        from .voiceface.tts_lang import valid
         return v if valid(v) else "eng"

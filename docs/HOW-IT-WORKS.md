@@ -14,7 +14,7 @@ Talkback has three parts:
 
 1. **Backend** (`backend/app`, FastAPI, Python 3.12). It holds the books (`data/books/<id>/book.json`), parses
    uploads, calls Boson (TTS, Realtime keys, Avatar, voice cloning) and Google Vertex (Gemini, embeddings, Vector
-   Search), and enforces the spoiler rule, caps and accounts. `app/main.py` builds the API from the routers in `app/routes/` (shared state in `app/deps.py`, upload jobs in `app/processing.py`, PDF parsing in `app/ingest/`, re-exported by `app/ingest_upload.py`); `app/asgi.py` picks either the
+   Search), and enforces the spoiler rule, caps and accounts. `app/main.py` builds the API from the routers in `app/routes/` and `app/voiceface/routes/` (shared state in `app/deps.py` and `app/voiceface/deps.py`, upload jobs in `app/processing.py`, PDF parsing in `app/ingest/`, re-exported by `app/ingest_upload.py`); `app/asgi.py` picks either the
    main app or the public processing API (`PUBLIC_API=true`).
 2. **Frontend** (`frontend/src`, React + TypeScript, Vite). The Library page, the Reader page (read mode + Stage),
    and Talkback (the chat view). Audio playback, mic capture, the Realtime WebSocket, lip-sync video and tool calls
@@ -289,7 +289,7 @@ A character's `voice_tags` (one of `""`, `<|prosody:pitch_low|>`, `pitch_high`, 
 the cast step. In the default two-voice mode the server drops them (`cast.tags_for` returns `""`) so the book really
 uses two voices; `/api/tts` swaps the book's tag prefix for the cast's choice only when `tts_text` starts with it.
 
-### 5.2 Expressive delivery rules, all rule-based, no LLM (`app/delivery.py`)
+### 5.2 Expressive delivery rules, all rule-based, no LLM (`app/voiceface/delivery.py`)
 
 - **Lead pauses** (`ttschunks.lead_pause`, only on a paragraph's first chunk): `long_pause` for the first paragraph of
   a section and right after a scene break; `pause` for a dialogue paragraph right after pure narration that ended a
@@ -932,7 +932,7 @@ no sentence arrives within 15 s (`firstSentenceTimeoutMs`) and speaks sentences 
 - Each answer sentence is lip-synced separately (H.264 + AAC, cached under the lip-sync cache: fragmented MP4 from
   `/api/avatar/stream`, progressive MP4 with B-frames and a 1024-tick video edit list from `/api/avatar/talk`).
   `POST /api/clip/answer` takes the reply's sentences (audio URL, voice, face id, from the replay store) and
-  `app/mp4join.join_clips` reads either layout and copies every sample into one progressive MP4 with new index tables.
+  `app/voiceface/mp4join.join_clips` reads either layout and copies every sample into one progressive MP4 with new index tables.
   Edit lists are kept (one shared video start; composition offsets raised to it), each sentence's frames run until the
   next sentence's voice starts (the last frame held or cut, frames past the voice dropped), so there is no drift.
   Clips must share a decoder setup (avcC, AAC config, channels; per-file bitrates ignored): the two producers differ
@@ -1320,14 +1320,14 @@ answers"). Answers, translation and face detection stay on `GEMINI_MODEL` (2.5 F
 | Public per-book / total / per-IP / answers | `PUBLIC_*_CAP_USD` | $1.5 / $10 / $2 per day / $2 per day | $1000 each |
 | Public grounded per day | `PUBLIC_GROUNDED_DAILY_CAP` | 50 | 50 |
 | Public face boxes per day | `FACE_DAILY_CALLS` | 100 | 100 |
-| Rate limits (per account/IP, per minute) | `deps.py` TokenBuckets | token 10, TTS misses 120, clone 5, answer 20, retrieve 30, uploads 6, describe 12, avatar renders 12, faces 10, face detect 12 | same |
+| Rate limits (per account/IP, per minute) | `deps.py`, `voiceface/deps.py` TokenBuckets | token 10, TTS misses 120, clone 5, answer 20, retrieve 30, uploads 6, describe 12, avatar renders 12, faces 10, face detect 12 | same |
 
 - **Spend ledger**: `enrich/spend.py` keeps cumulative enrichment dollars in `data/usage/upload_spend.json`
  (`total_usd`, `by_provider`, `books`), totals in memory (caps act at once), flushed atomically off the event loop
  (every 25 calls, and after every call once past 75 % of a cap, so a crash cannot lose spend and let a resume overshoot).
   Prices are the code's estimates (`enrich/llm.py PRICES`: Gemini $0.30 in / $2.50 out per 1M tokens for every Gemini
   model; Claude Haiku/Sonnet figures).
-- **Usage log**: `gcp/usage.record` appends every billable call (TTS chars, Realtime sessions, avatar seconds, clones,
+- **Usage log**: `usage.record` appends every billable call (TTS chars, Realtime sessions, avatar seconds, clones,
   LLM tokens with grounded flag, embedding chars) to `data/cache/usage.jsonl` and to the log (Cloud Run:
   `USAGE_LOG_FILE=false`, Cloud Logging only). `scripts/usage.py` turns it into a per-provider spend report (with
   `--gcp-budget` etc.).

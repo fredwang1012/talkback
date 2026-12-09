@@ -6,9 +6,11 @@ import struct
 
 import pytest
 
-from app import deps, mp4join, users
+from app import users
+from app.voiceface import deps as vdeps
+from app.voiceface import mp4join
 from app.config import settings
-from app.mp4join import Mp4Error, _boxes
+from app.voiceface.mp4join import Mp4Error, _boxes
 from app.ratelimit import TokenBucket
 from tests.test_api import env  # noqa: F401  (fixture)
 from tests.test_faces import KEY, lipsync_env
@@ -348,7 +350,7 @@ def clip_path(face_bytes: bytes, folder):
 
 def route_env(tmp_path, monkeypatch):
     client, calls = lipsync_env(tmp_path, monkeypatch)
-    monkeypatch.setattr(deps, "clip_bucket", TokenBucket(1000, 60))
+    monkeypatch.setattr(vdeps, "clip_bucket", TokenBucket(1000, 60))
     face = next((tmp_path / "portraits" / "faces").glob("*.*"))
     folder = tmp_path / "cache" / "avatar" / "talk"
     folder.mkdir(parents=True, exist_ok=True)
@@ -377,7 +379,7 @@ def test_route_joins_the_cached_clips_and_never_renders(tmp_path, monkeypatch):
 def test_route_still_mode_uses_the_cached_audio(tmp_path, monkeypatch):
     client, calls, _, _ = route_env(tmp_path, monkeypatch)
     (tmp_path / "cache" / "tts" / f"{KEY}.mp3").write_bytes(mp3(50))
-    from app.routes.clip import STILL_SIDE
+    from app.voiceface.routes.clip import STILL_SIDE
     still = base64.b64encode(i420(STILL_SIDE, STILL_SIDE, 90)).decode()
     r = client.post("/api/clip/answer", json={"book_id": "alice", "sentences": [SENT], "still": still})
     assert r.status_code == 200 and r.content[4:8] == b"ftyp" and calls == []
@@ -390,7 +392,7 @@ def test_route_still_mode_uses_the_cached_audio(tmp_path, monkeypatch):
 
 def test_route_bounds_and_rate_limit(tmp_path, monkeypatch):
     client, _, _, _ = route_env(tmp_path, monkeypatch)
-    from app.routes import clip
+    from app.voiceface.routes import clip
     too_many = {"book_id": "alice", "sentences": [SENT] * (clip.MAX_SENTENCES + 1)}
     assert client.post("/api/clip/answer", json=too_many).status_code == 422
     assert client.post("/api/clip/answer", json={"book_id": "../x", "sentences": [SENT]}).status_code == 404
@@ -399,14 +401,14 @@ def test_route_bounds_and_rate_limit(tmp_path, monkeypatch):
     (tmp_path / "cache" / "tts" / f"{KEY}.mp3").write_bytes(mp3(50))
     still = base64.b64encode(i420(clip.STILL_SIDE, clip.STILL_SIDE)).decode()
     assert client.post("/api/clip/answer", json={"book_id": "alice", "sentences": [SENT], "still": still}).status_code == 413
-    monkeypatch.setattr(deps, "clip_bucket", TokenBucket(1, 60))
+    monkeypatch.setattr(vdeps, "clip_bucket", TokenBucket(1, 60))
     codes = [client.post("/api/clip/answer", json={"book_id": "alice", "sentences": [SENT]}).status_code for _ in range(2)]
     assert codes[1] == 429
 
 
 def test_route_uses_only_the_callers_own_clips(pu, monkeypatch):  # noqa: F811
     client, _ = pu
-    monkeypatch.setattr(deps, "clip_bucket", TokenBucket(1000, 60))
+    monkeypatch.setattr(vdeps, "clip_bucket", TokenBucket(1000, 60))
     fid = upload_face(client, ALICE).json()["id"]
     tts = settings.data_dir / "cache" / "tts"
     tts.mkdir(parents=True, exist_ok=True)
@@ -425,7 +427,7 @@ def test_route_uses_only_the_callers_own_clips(pu, monkeypatch):  # noqa: F811
 
 def test_route_reads_nothing_without_a_free_slot_and_never_queues(tmp_path, monkeypatch):
     import threading
-    from app.routes import clip
+    from app.voiceface.routes import clip
     client, _, face, folder = route_env(tmp_path, monkeypatch)
     clip_path(face, folder).write_bytes(fmp4([[b"v"]], [[b"a"]]))
     reads = []
@@ -464,10 +466,10 @@ def test_route_keeps_the_slot_until_an_abandoned_join_really_ends(tmp_path, monk
     import asyncio
     import threading
     from fastapi import HTTPException
-    from app.routes import clip
+    from app.voiceface.routes import clip
     _client, _, face, folder = route_env(tmp_path, monkeypatch)
     clip_path(face, folder).write_bytes(fmp4([[b"v"]], [[b"a"]]))
-    monkeypatch.setattr(deps, "rate_key", lambda request: "k")
+    monkeypatch.setattr(vdeps, "rate_key", lambda request: "k")
     monkeypatch.setattr(clip, "_joins", type(clip._joins)(1))  # one slot
     entered, release = threading.Event(), threading.Event()
     real_join = mp4join.join_clips
@@ -511,10 +513,10 @@ def test_route_keeps_the_slot_until_an_abandoned_join_really_ends(tmp_path, monk
 
 
 def test_route_spends_a_rate_limit_token_only_on_work(tmp_path, monkeypatch):
-    from app.routes import clip
+    from app.voiceface.routes import clip
     client, _, face, folder = route_env(tmp_path, monkeypatch)
     clip_path(face, folder).write_bytes(fmp4([[b"v"]], [[b"a"]]))
-    monkeypatch.setattr(deps, "clip_bucket", TokenBucket(1, 60))
+    monkeypatch.setattr(vdeps, "clip_bucket", TokenBucket(1, 60))
     body = {"book_id": "alice", "sentences": [SENT]}
     # turned away before any work: a bad picture, uncached audio, all slots busy
     assert client.post("/api/clip/answer", json={**body, "still": "***"}).status_code == 400

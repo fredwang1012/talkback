@@ -17,9 +17,10 @@ from typing import Awaitable, Callable
 from pydantic import BaseModel
 
 from . import pacer as pacing
-from . import gemini, tts_lang, users
+from . import gemini, users
+from .voiceface import tts_lang
 from .config import settings
-from .delivery import apply_speed
+from .voiceface.delivery import apply_speed
 from .schema import Book, Paragraph
 from .ttschunks import split_translation
 

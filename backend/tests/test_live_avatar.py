@@ -7,9 +7,11 @@ import json
 import httpx
 import pytest
 
-from app import deps, live_avatar
-from app.routes import live as live_routes
-from app.boson import BosonClient
+from app.ratelimit import TokenBucket
+from app.voiceface import deps as vdeps
+from app.voiceface import live_avatar
+from app.voiceface.routes import live as live_routes
+from app.voiceface.boson import BosonClient
 from app.config import settings
 from tests.test_api import env  # noqa: F401  (env is a fixture)
 from tests.test_per_user import pu  # noqa: F401  (pu is a fixture)
@@ -29,7 +31,7 @@ def lk(monkeypatch):
     monkeypatch.setattr(settings, "livekit_api_secret", "secret-xyz")
     monkeypatch.setattr(settings, "boson_api_key", "k")
     monkeypatch.setattr(settings, "live_avatar_max_sessions", 2)
-    monkeypatch.setattr(deps, "live_avatar_bucket", deps.TokenBucket(100, 60))
+    monkeypatch.setattr(vdeps, "live_avatar_bucket", TokenBucket(100, 60))
     monkeypatch.setattr(live_avatar, "_sessions", {})
     state = {"created": [], "deleted": [], "create_status": 201, "n": 0}
 
@@ -56,7 +58,7 @@ def lk(monkeypatch):
             return httpx.Response(200, json={"status": "releasing"})
         return httpx.Response(500, json={"error": {"type": "api_error", "message": "unexpected"}})
 
-    monkeypatch.setattr(deps, "boson", BosonClient(transport=httpx.MockTransport(handler)))
+    monkeypatch.setattr(vdeps, "boson", BosonClient(transport=httpx.MockTransport(handler)))
     return state
 
 
@@ -124,7 +126,7 @@ def test_parallel_starts_cannot_pass_the_cap(env, lk, monkeypatch):  # noqa: F81
         reqs = [live_routes.LiveAvatarStart(avatar_id="builtin_claire_v1") for _ in range(2)]
         owners = iter(["acct-a", "acct-b"])
         monkeypatch.setattr(live_routes, "_live_owner", lambda request: next(owners))
-        monkeypatch.setattr(deps, "rate_key", lambda request: "ip")
+        monkeypatch.setattr(vdeps, "rate_key", lambda request: "ip")
         return await asyncio.gather(*(live_routes.start_live_avatar(r, None) for r in reqs), return_exceptions=True)
 
     out = asyncio.run(both())
@@ -136,14 +138,14 @@ def test_one_account_starting_twice_at_once_gets_one_session(env, lk, monkeypatc
     import asyncio
 
     monkeypatch.setattr(live_routes, "_live_owner", lambda request: "acct-a")
-    monkeypatch.setattr(deps, "rate_key", lambda request: "ip")
+    monkeypatch.setattr(vdeps, "rate_key", lambda request: "ip")
 
     async def both():
         reqs = [live_routes.LiveAvatarStart(avatar_id="builtin_claire_v1") for _ in range(2)]
         return await asyncio.gather(*(live_routes.start_live_avatar(r, None) for r in reqs), return_exceptions=True)
 
     asyncio.run(both())
-    from app import live_avatar
+    from app.voiceface import live_avatar
     assert len(live_avatar.held_by("acct-a")) == 1             # never two held at once for one account
     assert len(lk["created"]) - len(lk["deleted"]) == 1       # any extra one was released at Boson
 

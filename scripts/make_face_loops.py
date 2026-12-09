@@ -1,7 +1,7 @@
 """Render the two muted loops shown for a voice's face: speaking (any answer, no wait) and idle (listening).
 
 Usage: uv run --project backend python scripts/make_face_loops.py --name "Cloned narrator"
-Thin wrapper over app.faces.animate (the same code behind POST /api/faces/<id>/animate). Cost: one short TTS line
+Thin wrapper over app.voiceface.faces.animate (the same code behind POST /api/faces/<id>/animate). Cost: one short TTS line
 plus two avatar renders (~20 s of video, a few cents). Reruns skip loops that already exist.
 """
 import argparse
@@ -11,8 +11,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
-from app import faces, voices  # noqa: E402
-from app.boson import BosonClient  # noqa: E402
+from app.voiceface import faces, voices  # noqa: E402
+from app.voiceface.boson import BosonClient  # noqa: E402
 from app.config import settings  # noqa: E402
 
 

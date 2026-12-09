@@ -7,7 +7,7 @@ from google.genai import types
 
 from .. import retrying
 from ..config import settings
-from . import usage
+from .. import usage
 
 MODEL = "gemini-embedding-001"
 DIMS = 768

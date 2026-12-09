@@ -17,7 +17,7 @@ import secrets
 import time
 from dataclasses import dataclass, field
 
-from .config import settings
+from ..config import settings
 
 AVATAR_IDENTITY = "boson-avatar"
 TOKEN_SLACK_S = 300   # the avatar's token outlives the session cap by this much

@@ -6,9 +6,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import Headers
 
-from . import books, deps, gemini, indexes, processing, users
+from . import books, gemini, indexes, processing, users
+from .voiceface import deps as vdeps
 from .config import settings
-from .routes import avatar, cast, clip, faces, health, library, live, realtime, talk, tts, uploads, voices
+from .routes import book_avatars, cast, face_detect, health, library, talk, tts, uploads
+from .voiceface.routes import avatar, clip, faces, live, realtime, speak, voices
 from .uploadlimit import UploadSizeLimit
 
 
@@ -76,8 +78,8 @@ class LipsyncFiles(StaticFiles):
         return await super().get_response(path, scope)
 
 
-deps._lipsync_dir().mkdir(parents=True, exist_ok=True)
-app.mount("/media/avatar", LipsyncFiles(directory=deps._lipsync_dir()), name="lipsync")
+vdeps._lipsync_dir().mkdir(parents=True, exist_ok=True)
+app.mount("/media/avatar", LipsyncFiles(directory=vdeps._lipsync_dir()), name="lipsync")
 
 
 class PortraitFiles(StaticFiles):
@@ -100,9 +102,10 @@ class PortraitFiles(StaticFiles):
 
 app.mount("/portraits", PortraitFiles(directory=settings.data_dir / "portraits", check_dir=False), name="portraits")
 
-# The routes, in the order they were registered when they all lived here (FastAPI matches in order:
-# /api/voices/account before /api/voices/{voice_id}); the frontend mount below stays last.
-for _routes in (health, library, realtime, tts, talk, uploads, avatar, voices, live, faces, cast, clip):
+# FastAPI matches in order, so this order matters where two routes can match one request (/api/voices/account before
+# /api/voices/{voice_id}, inside the voices router); the frontend mount below stays last.
+for _routes in (health, library, realtime, tts, talk, speak, uploads, book_avatars, avatar, voices, live, faces,
+                face_detect, cast, clip):
     app.include_router(_routes.router)
 
 

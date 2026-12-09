@@ -5,8 +5,10 @@ import json
 import httpx
 import pytest
 
-from app import cast, deps, indexes, voice_bake, voices
-from app.boson import BosonClient
+from app import cast, indexes, voice_bake
+from app.voiceface import deps as vdeps
+from app.voiceface import voices
+from app.voiceface.boson import BosonClient
 from app.config import settings
 from app.schema import Book, Character, Narrator, Paragraph, Section, Segment
 from app.ttschunks import chunk_paragraph
@@ -115,7 +117,7 @@ def test_tts_applies_the_cast_pitch_tag_override(env, monkeypatch):  # noqa: F81
         sent.append(json.loads(req.content)["input"])
         return httpx.Response(200, json={"audio": base64.b64encode(b"x").decode(), "response_format": "mp3", "input": "x"})
 
-    monkeypatch.setattr(deps, "boson", BosonClient(transport=httpx.MockTransport(handler)))
+    monkeypatch.setattr(vdeps, "boson", BosonClient(transport=httpx.MockTransport(handler)))
     p = settings.data_dir / "books" / "demo" / "book.json"
     book = json.loads(p.read_text(encoding="utf-8"))
     book["characters"][0]["voice_tags"] = TAG

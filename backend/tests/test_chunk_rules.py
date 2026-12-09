@@ -8,7 +8,7 @@ import pytest
 from app import books
 from app.config import settings
 from app.schema import Book, Character, Narrator, Paragraph, Section, Segment
-from app.tts_cache import cache_key
+from app.voiceface.tts_cache import cache_key
 from app.ttschunks import CHUNK_RULES_VERSION, chunk_paragraph, rechunk_book
 
 ROOT = Path(__file__).resolve().parents[2]

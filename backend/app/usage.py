@@ -5,7 +5,7 @@ import logging
 import threading
 from datetime import datetime, timezone
 
-from ..config import settings
+from .config import settings
 
 log = logging.getLogger("talkback.usage")
 _file_lock = threading.Lock()

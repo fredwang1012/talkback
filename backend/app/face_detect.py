@@ -14,7 +14,7 @@ from . import gemini, pacer, retrying
 from .config import settings
 from .enrich import spend
 from .enrich.llm import price_usd
-from .gcp import usage as usage_log
+from . import usage as usage_log
 from .ratelimit import TokenBucket
 
 log = logging.getLogger("talkback.faces")

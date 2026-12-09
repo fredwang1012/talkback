@@ -7,8 +7,8 @@ from urllib.parse import quote
 
 import httpx
 
-from .config import settings
-from .gcp import usage
+from ..config import settings
+from .. import usage
 
 TTS_SEMAPHORE = asyncio.Semaphore(4)
 MAX_RETRIES = 4

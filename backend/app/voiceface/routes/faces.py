@@ -1,9 +1,11 @@
-"""The face library: upload, detect, list, delete, animate."""
+"""The face library: upload, list, delete, animate. (The face box, /api/faces/detect, is app/routes/face_detect.py.)"""
 import asyncio
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 
-from .. import deps, face_detect, faces, users
+from ... import users
+from .. import deps
+from .. import faces
 from ..boson import BosonError
 
 
@@ -28,22 +30,6 @@ async def upload_face(request: Request, image: UploadFile = File(...), name: str
         return faces.create_face(data, name)
     except faces.FaceInputError as e:
         raise HTTPException(400, str(e))
-
-
-@router.post("/api/faces/detect", dependencies=[Depends(deps.require_access)])
-async def detect_face(request: Request, image: UploadFile = File(...)):
-    """The main face's box ({x, y, w, h} as fractions, or null) for the head-and-shoulders crop (#109). Nothing is
-    stored. Guarded like /api/books/describe: accounts only under PER_USER, a per-caller bucket here, and a global
-    bucket, daily cap and budget reservation in face_detect."""
-    users.require_account("Sign in to add faces.")
-    if not deps.face_detect_bucket.allow(deps.rate_key(request)):
-        raise HTTPException(429, "Too many photos at once; place the square yourself.")
-    data = await image.read(faces.MAX_FACE_BYTES + 1)  # bounded read
-    try:
-        ext = faces.validate_image(data)
-    except faces.FaceInputError as e:
-        raise HTTPException(400, str(e))
-    return {"face": await face_detect.detect(data, ext)}
 
 
 @router.get("/api/faces", dependencies=[Depends(deps.require_access)])

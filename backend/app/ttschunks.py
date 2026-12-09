@@ -3,9 +3,9 @@ import logging
 import re
 
 from . import booklang
-from .delivery import SONG_MAX_PARAS, apply_styles, detect_expressive, is_scene_break, speech_tag, sung_from, with_sfx
+from .voiceface.delivery import SONG_MAX_PARAS, apply_styles, detect_expressive, is_scene_break, speech_tag, sung_from, with_sfx
 from .schema import Book, Paragraph, Segment, TtsChunk
-from .textnorm import may_change, normalize_for_tts
+from .voiceface.textnorm import may_change, normalize_for_tts
 
 MAX_CHARS = 280
 CJK_MAX_CHARS = 120   # Chinese / Japanese say far more per character: a chunk of the same length would run ~4x as long
@@ -437,7 +437,7 @@ def needs_rechunk(book: Book) -> bool:
 
 def _legacy_tts_text(spoken: str, voice_tags: str, emotion: str | None, style: str | None, sfx: bool) -> str:
     """tts_text as built before #73 (laughter was the only sfx). Only for estimating re-render cost."""
-    from .delivery import with_laughter
+    from .voiceface.delivery import with_laughter
     tags = voice_tags + (f"<|style:{style}|>" if style else "") + (f"<|emotion:{emotion}|>" if emotion else "")
     text = normalize_for_tts(spoken)
     return tags + (with_laughter(text) if sfx else text)

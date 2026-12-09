@@ -6,9 +6,11 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from .. import deps, live_avatar, users
+from ... import users
+from .. import deps
+from .. import live_avatar
 from ..boson import BosonError
-from ..config import settings
+from ...config import settings
 
 
 router = APIRouter()

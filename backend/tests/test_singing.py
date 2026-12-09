@@ -1,7 +1,7 @@
 """#74: verse that is sung in the story gets <|style:singing|>; recited verse and prose do not. Rule-based, strict."""
 import pytest
 
-from app.delivery import is_sing_lead_in, sung_from, verse_score
+from app.voiceface.delivery import is_sing_lead_in, sung_from, verse_score
 from app.schema import Book, Character, Narrator, Paragraph, Section, Segment
 from app.ttschunks import chunk_paragraph
 

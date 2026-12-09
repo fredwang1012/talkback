@@ -19,7 +19,7 @@ from pydantic import BaseModel
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 from app.config import settings  # noqa: E402
-from app.gcp import usage as usage_log  # noqa: E402
+from app import usage as usage_log  # noqa: E402
 from app.enrich import llm as app_llm  # noqa: E402
 
 CACHE = ROOT / "data" / "cache" / "llm"

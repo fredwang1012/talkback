@@ -1,5 +1,5 @@
 /**
- * Emotion markers in a text-mode Realtime answer (B1), the browser side of `backend/app/emotion.py`: the model starts
+ * Emotion markers in a text-mode Realtime answer (B1), the browser side of `backend/app/voiceface/emotion.py`: the model starts
  * each sentence with a feeling in square brackets ("[sadness] I miss him."). The marker is removed so it is never
  * shown or spoken, and kept only when it is one of the emotions the books use (schema.EMOTIONS); `/api/speak` then
  * turns it into a Boson `<|emotion:...|>` tag (and re-validates it). Any Boson tag in the text is stripped as well, so a

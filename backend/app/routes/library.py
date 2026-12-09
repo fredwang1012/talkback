@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import FileResponse, Response
 
 from .. import books, deps, ingest_upload, recap, retrieval, users
+from ..voiceface import deps as vdeps
 from ..config import settings
 from ..schema import Book
 
@@ -36,7 +37,7 @@ def _builtin_for_account(book_id: str) -> None:
         raise HTTPException(404, "Book not found")
 
 
-@router.post("/api/books/{book_id}/hide", dependencies=[Depends(deps.require_access)])
+@router.post("/api/books/{book_id}/hide", dependencies=[Depends(vdeps.require_access)])
 def hide_book(book_id: str):
     """Remove a built-in book (classics, Harry Potter) from this account's library. Its files are never touched:
     they are shared, and their processing was expensive."""
@@ -45,7 +46,7 @@ def hide_book(book_id: str):
     return {"hidden": book_id}
 
 
-@router.post("/api/books/{book_id}/restore", dependencies=[Depends(deps.require_access)])
+@router.post("/api/books/{book_id}/restore", dependencies=[Depends(vdeps.require_access)])
 def restore_book(book_id: str):
     _builtin_for_account(book_id)
     users.set_hidden(book_id, False)
@@ -55,7 +56,7 @@ def restore_book(book_id: str):
 _FIGURE_NAME = re.compile(r"^fig-\d{1,4}\.png$")
 
 
-@router.get("/api/books/{book_id}/figures/{name}", dependencies=[Depends(deps.require_access)])
+@router.get("/api/books/{book_id}/figures/{name}", dependencies=[Depends(vdeps.require_access)])
 def get_figure(book_id: str, name: str):
     """A textbook figure (#40), gated like the book itself: the same access code and per-account visibility."""
     if not books._ID.match(book_id) or not _FIGURE_NAME.match(name):  # both come from the URL: no path walking
@@ -67,7 +68,7 @@ def get_figure(book_id: str, name: str):
     return FileResponse(path, media_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
 
 
-@router.get("/api/books/{book_id}", response_model=Book, dependencies=[Depends(deps.require_access)])
+@router.get("/api/books/{book_id}", response_model=Book, dependencies=[Depends(vdeps.require_access)])
 def get_book(book_id: str, accept_encoding: str = Header(default="")):
     """The full book. Gated like the paid endpoints: a public deployment must not hand out a copyrighted text.
     Serialised and gzipped once per book version (a novel is several MB of JSON)."""
@@ -84,7 +85,7 @@ def get_book(book_id: str, accept_encoding: str = Header(default="")):
     return Response(cached[1], media_type="application/json")
 
 
-@router.get("/api/books/{book_id}/recap", dependencies=[Depends(deps.require_access)])
+@router.get("/api/books/{book_id}/recap", dependencies=[Depends(vdeps.require_access)])
 def get_recap(book_id: str, para: int = 0, scope: recap.Scope | None = None,
               section: str | None = Query(None, max_length=80)):
     """Spoiler-safe "Previously..." for the reader's place: the latest stored summary written from text at or
