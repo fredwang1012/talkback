@@ -93,6 +93,59 @@ between `start` and `end` seconds.
 `POST /api/speak` is the single-sentence form for replies: `{"text", "voice"}` up to 400 characters, with an optional
 `emotion` (one of 20, such as `amusement` or `fear`) and `language`. It returns the same shape.
 
+## Highlight text as it is spoken
+
+Every English clip comes with word timings, and the browser code can turn them into events. The code is in
+`frontend/src/talk/wordEvents.ts` and knows nothing about books. There are three ways in, from least to most of
+Talkback's player.
+
+**1. Your own `<audio>` element.** `followWords` calls you each time the word under the audio's clock changes:
+
+```ts
+import { followWords } from "./talk/wordEvents";
+
+const { audio_url, timestamps } = await readAudio(piece.text, "marcus");   // your call to POST /api/read/audio
+const audio = new Audio(audio_url);
+const stop = timestamps
+  ? followWords(audio, timestamps, (word) => highlight(word && [word.charStart, word.charEnd]))
+  : () => {};                                    // no timings (not English): highlight the whole piece
+audio.onended = stop;
+await audio.play();
+```
+
+`charStart` and `charEnd` index the text you sent for that piece; add the piece's `start` for a place in the whole
+text. Because it reads the audio's own `currentTime`, pausing, changing speed and seeking need no handling.
+
+**2. Talkback's sentence speaker** (`createSentenceSpeaker` in `talk/sentencePlayer.ts`) plays sentences one after
+another with prefetch, pause and resume. Give it `onSpeech` and return the clip's `timestamps`:
+
+```ts
+const speaker = createSentenceSpeaker(
+  async (text) => { const r = await speak(text, "marcus"); return { audio_url: r.audio_url, timestamps: r.timestamps }; },
+  undefined,
+  { onSpeech: (e) => {
+      if (e.type === "start") showSentence(e.text);
+      else if (e.type === "word") highlight(e.word && [e.word.charStart, e.word.charEnd]);
+      else clearHighlight();                     // "end"; e.completed is false when it was cut off
+  } },
+);
+```
+
+**3. The reader engine** (`ReaderEngine.onSpeech` in `reader/ReaderEngine.ts`) reports the same three events per chunk
+of a book, with `index` and `chunk` instead of `text`.
+
+| Event | When | Carries |
+| --- | --- | --- |
+| `start` | the voice of a sentence or chunk actually begins (after any wait for its face) | `timestamps`, or `null` when the language has none |
+| `word` | another word begins | `word`: `{index, charStart, charEnd, start, end}`, or `null` if the audio was moved back to before the first word |
+| `end` | the voice is over | `completed`: `false` when it was stopped, interrupted, skipped or replaced by another voice |
+
+- A word stays the current one through the pause before the next word, so the highlight never flickers off.
+- Pause and resume are not events: the sentence stays open and the word stays where the voice is.
+- A listener that throws is logged to the console and never stops the voice. With no listener, nothing extra runs.
+- Following uses `requestAnimationFrame`, so in a hidden tab the events wait and catch up when the tab is shown.
+- Not covered: answers spoken through a live face (its audio plays in the LiveKit room, not in an `<audio>` element).
+
 ## Hold a spoken conversation
 
 `POST /api/realtime/token` returns `{"value", "expires_at"}`: a Boson Realtime key that lasts 10 minutes. The browser
@@ -157,7 +210,8 @@ four small modules beside it (`app.config`, `app.users`, `app.ratelimit`, `app.u
 
 - **The frontend.** The browser code that plays audio, follows word timings and drives a face lives in
   `frontend/src/talk`, `frontend/src/audio` and `frontend/src/reader`. Its main hook, `talk/useTalk.ts`, still
-  expects a book. Until that is split, another app calls the HTTP routes above and brings its own player.
+  expects a book. Until that is split, another app calls the HTTP routes above and brings its own player, or uses
+  the book-free pieces named above (`talk/wordEvents.ts`, `talk/sentencePlayer.ts`).
 - **`POST /api/clip/answer`** (several lip-sync clips joined into one MP4) still takes a `book_id`. It is used for the
   download's file name and the access check.
 - **Licence.** This repository is all rights reserved (see `LICENSE`), and parts of the frontend are adapted from an

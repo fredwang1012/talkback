@@ -12,10 +12,17 @@
  * Pause / resume (#90, #88): `pause` pauses the playing clip where it is (the lip-sync face freezes with it: faceSync
  * follows the voice's pause/playing events) and holds back any sentence that has not started yet; `resume` plays the
  * same clip on from that moment. `stop` ends a paused sentence like a playing one.
+ *
+ * Speech events (talk/wordEvents): with `hooks.onSpeech`, a host is told when each sentence's voice starts, each word
+ * as it is spoken (when the clip carries `timestamps`) and when the sentence ends, so it can highlight the text.
  */
 
 import type { TimingEvent } from "./speechGate";
 import { gateVoiceOnClip, type ClipGate } from "./startGate";
+import { createSpeechEvents, type Frames, type SpeechEvent, type WordTiming } from "./wordEvents";
+
+/** What a sentence speaker reports: `text` is the sentence passed to `play`; word offsets index it. */
+export type SentenceEvent = SpeechEvent<{ text: string }>;
 
 export interface SentenceSpeaker {
   /** Synthesise ahead. `rank` 0 is the very next sentence: its lip-sync stream is opened too, later ranks only get audio. */
@@ -47,7 +54,8 @@ export interface AudioLike {
 export type VideoClip = { url: string; release: () => void };
 
 /** `lipsync` (#80): the voice and face its video is made of, so a finished answer can be downloaded as one MP4. */
-export type Clip = { audio_url: string; openVideo?: () => Promise<VideoClip>; lipsync?: { voice: string; faceId: string } };
+/** `timestamps`: the clip's word timings as the server returned them, for `hooks.onSpeech` (omit: no word events). */
+export type Clip = { audio_url: string; openVideo?: () => Promise<VideoClip>; lipsync?: { voice: string; faceId: string }; timestamps?: WordTiming[] | null };
 
 /**
  * Keeps the lip-sync video locked to the voice (see faceSync.ts); it never pauses or moves the voice. `join` before the
@@ -68,6 +76,9 @@ export interface SpeakerHooks {
   sync?: ClipSync;
   onPlaying?: (on: boolean) => void;
   onTiming?: (e: TimingEvent) => void;
+  /** Sentence start, each word, sentence end (talk/wordEvents). Costs nothing when absent. */
+  onSpeech?: (e: SentenceEvent) => void;
+  frames?: Frames;        // how word following is scheduled (tests step it by hand)
   now?: () => number;
   startWaitMs?: number;
 }
@@ -93,6 +104,7 @@ export function createSentenceSpeaker(
   let epoch = 0; // bumped by stop(), so a clip that was still synthesising never starts
   let paused = false;
   let held: (() => void) | null = null; // a voice start that waits for resume
+  const speech = hooks.onSpeech ? createSpeechEvents<{ text: string }>(hooks.onSpeech, hooks.frames) : null;
 
   const emit = (stage: TimingEvent["stage"], since: number, text: string) =>
     hooks.onTiming?.({ stage, ms: Math.max(0, now() - since), sentence: text.slice(0, 40) });
@@ -150,8 +162,9 @@ export function createSentenceSpeaker(
         const listeners: [string, () => void][] = [];
         const on = (type: string, fn: () => void) => { audio.addEventListener?.(type, fn); listeners.push([type, fn]); };
         let gate: ClipGate | null = null;
-        const teardown = () => {
+        const teardown = (completed = false) => {
           over = true;
+          if (started) speech?.end(completed);
           gate?.cancel();
           if (current?.audio === audio) current = null;
           for (const [t, f] of listeners) audio.removeEventListener?.(t, f);
@@ -159,17 +172,17 @@ export function createSentenceSpeaker(
           hooks.onPlaying?.(false);
           void discard(entry);
         };
-        const settle = () => { teardown(); resolve(); };
+        const settle = (completed = false) => { teardown(completed); resolve(); };
         const fail = (e: Error) => { teardown(); reject(e); };
         let voiceAsked = false;
         current = { audio, settle, started: () => voiceAsked };
         const playing = () => {
           if (over) return;
-          if (!started) { started = true; emit("audio-start", asked, text); }
+          if (!started) { started = true; emit("audio-start", asked, text); speech?.start({ text }, audio, res.timestamps); }
           hooks.onPlaying?.(true);
         };
         const quiet = () => { if (!over) hooks.onPlaying?.(false); };
-        audio.onended = settle;
+        audio.onended = () => settle(true);
         audio.onerror = () => fail(new Error("Could not play the answer audio."));
         on("playing", playing);
         on("pause", quiet);
