@@ -103,9 +103,21 @@ def is_cached(tts_text: str, voice: str, language: str | None = None) -> bool:
     return audio_path.exists() and meta_path.exists()
 
 
+def _timed_for(plain: str, inline: list[tuple[int, int, str]] = ()) -> str:
+    """Names the text a cache entry's timestamps were matched against (their offsets index that text)."""
+    return hashlib.sha256(json.dumps([plain, sorted(inline)], ensure_ascii=False).encode()).hexdigest()[:16]
+
+
 async def get_or_create(client: BosonClient, tts_text: str, voice: str, plain: str,
-                        inline: list[tuple[int, int, str]] = (), language: str | None = None) -> dict:
+                        inline: list[tuple[int, int, str]] = (), language: str | None = None, *,
+                        realign: bool = False) -> dict:
     """Return {audio_url, timestamps, cached}. Concurrent requests for the same chunk share one Boson call.
+
+    The clip is keyed by what Boson reads (`tts_text`), but the timestamps are offsets into `plain`, and different
+    texts can read the same ("1888" / "eighteen eighty-eight", other white space). So an entry records which text it
+    was timed for, and a caller with another text has the stored Boson timestamps matched to its own. An entry from
+    before that record is served as stored, unless the caller asks to `realign` (read-aloud, whose text is the
+    caller's own).
 
     `language` (ISO 639-3) is for answers in another language. Boson has word timestamps for English, Chinese and
     Spanish only, and timestamps switch normalization off, so any other language is requested without timestamps and
@@ -117,7 +129,10 @@ async def get_or_create(client: BosonClient, tts_text: str, voice: str, plain: s
     async with lock:
         if audio_path.exists() and meta_path.exists():
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
-            return {"audio_url": f"/media/tts/{key}.{FORMAT}", "timestamps": meta["timestamps"], "cached": True}
+            stamps, timed_for = meta["timestamps"], meta.get("plain")
+            if meta.get("raw") and timed_for != _timed_for(plain, inline) and (timed_for is not None or realign):
+                stamps = align_timestamps(meta["raw"], plain, inline)
+            return {"audio_url": f"/media/tts/{key}.{FORMAT}", "timestamps": stamps, "cached": True}
         extra = {} if tts_lang.is_english(language) else {"language": language}
         if not stamped:
             extra["normalize"] = True
@@ -131,7 +146,8 @@ async def get_or_create(client: BosonClient, tts_text: str, voice: str, plain: s
             audio_path.write_bytes(resp.content)  # no timestamps: the body is the audio itself
             raw = None
         aligned = align_timestamps(raw, plain, inline)
-        meta_path.write_text(json.dumps({"timestamps": aligned, "raw": raw}), encoding="utf-8")
+        meta_path.write_text(json.dumps({"timestamps": aligned, "raw": raw, "plain": _timed_for(plain, inline)}),
+                             encoding="utf-8")
     return {"audio_url": f"/media/tts/{key}.{FORMAT}", "timestamps": aligned, "cached": False}
 
 

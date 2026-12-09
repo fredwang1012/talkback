@@ -366,8 +366,8 @@ The deployed service does not set it: IAP is the gate there.
 | `POST /api/retrieve` | Realtime path: spoiler-safe passages + persona instructions (k at most 4, 4,500 chars) | Gemini translate (non-English), Vertex embeddings + Vector Search |
 | `POST /api/answer` | Gemini path: NDJSON stream `sentence` / `sources` / `done` / `error` | translate, embeddings, Vector Search, `gemini-2.5-flash` (+ Google Search) or public API |
 | `POST /api/speak` | TTS of one answer or recap sentence (at most 400 chars), with an emotion tag and an optional language | Boson `higgs-tts-3` |
-| `POST /api/read/chunks` | any text (at most 50,000 chars, no book) cut into pieces to read, each with offsets into the text sent; the reader's own sentence and length rules, never across a blank line | - |
-| `POST /api/read/audio` | TTS of one such piece (at most 400 chars) with word timings into the text sent, an optional language and speed; cache first | Boson `higgs-tts-3` |
+| `POST /api/read/chunks` | any text (at most 50,000 chars, no book) cut into pieces to read, each with offsets into the text sent (counted in Unicode code points); the reader's own sentence and length rules, never across a blank line; pieces with nothing to say are left out | - |
+| `POST /api/read/audio` | TTS of one such piece (at most 400 chars) with word timings into the text sent (re-matched to each caller's own text, since different texts can share one cached clip), an optional language and speed; cache first | Boson `higgs-tts-3` |
 | `POST /api/books/upload` (202) | PDF/.txt upload, 20 MB max, starts the background `_ingest` | see section 8 |
 | `POST /api/books/describe` | title and author for the Add-book form | Gemini (enrich model) |
 | `GET /api/books/{id}/status` | ingest / index / enrich / delete status | - |
@@ -537,7 +537,7 @@ sequenceDiagram
 Read-mode details:
 
 - TTS chunks are at most 280 characters and sentence-aligned (`ttschunks.MAX_CHARS`). A speaker uses the same voice on
-  every chunk. A book whose `chunk_rules` is lower than `CHUNK_RULES_VERSION=2` is rechunked once on a background
+  every chunk. A book whose `chunk_rules` is lower than `CHUNK_RULES_VERSION=3` is rechunked once on a background
   thread (`books.schedule_all_upgrades` / `_schedule_upgrade`) with no API call. Changed chunks get new audio the
   next time they are played.
 - Boson tags come from `delivery.py` (styles whispering and shouting, sfx such as laughter, sigh, sneeze and humming,
@@ -1010,7 +1010,7 @@ localStorage `talkback:gate=local` forces the local voice gate. Debug drawer fla
 Hard-coded constants worth knowing: `retrieval.DEFAULT_K=8`, `MAX_PASSAGE_CHARS=12000`, `REALTIME_K=4`,
 `REALTIME_MAX_PASSAGE_CHARS=4500`, chunks of 1,400 chars (900 to 2,000, overlap 250), hybrid weights 0.6 embedding /
 0.4 BM25 (local), RRF k=60 (Vertex), `personas.MAX_INSTRUCTIONS_CHARS=8000`, `MAX_ANSWER_PROMPT_CHARS=24000`,
-`ttschunks.MAX_CHARS=280`, `CHUNK_RULES_VERSION=2`, `ingest_upload.MAX_UPLOAD_BYTES=20 MB`, `NARRATOR_VOICE=marcus`,
+`ttschunks.MAX_CHARS=280`, `CHUNK_RULES_VERSION=3`, `ingest_upload.MAX_UPLOAD_BYTES=20 MB`, `NARRATOR_VOICE=marcus`,
 preset voices `default, chloe, eleanor, jake, marcus, nora, oliver`, `AUDIO_RATE=24000`.
 
 ## 13. Notes

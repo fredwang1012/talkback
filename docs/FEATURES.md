@@ -24,7 +24,7 @@ Every feature below was checked against the code (main files in brackets). Paths
 | **Total** | **192** |
 
 By status: **179 works** and **13 partial or gap**. The partial ones are R15, V18, V20, T6, T12, T20, X6, E6, E10, E11 and C9. The real gaps are R7 (the #44 server position sync is missing from the code) and X12 (tables). Open issues and other known gaps are listed in the last section.
-Tests: the backend has about 1,080 test functions in 80 files (pytest, every provider faked). The frontend has about 675 `it`/`test` cases in 80 files (vitest).
+Tests: the backend has about 1,580 test functions in 97 files (pytest, every provider faked). The frontend has about 675 `it`/`test` cases in 80 files (vitest).
 
 ---
 
@@ -73,7 +73,7 @@ Tests: the backend has about 1,080 test functions in 80 files (pytest, every pro
 | R14 | Silent mode | Without a Boson key the reader still runs at an estimated reading pace | — | works | [position.ts silentDurationMs] |
 | R15 | Demo mode `?demo=1` | Plays only pre-rendered audio and never calls Boson for speech. Opens a preset position with a pinned speaker | prerendered TTS/avatar | **partial**: hard-wired to `hp1-sorcerers-stone` + Hagrid, which a clone does not have | [fe/demo.ts, routes/tts.py cached_only 409] |
 | R16 | Bilingual / language-learning reading | Player bar "Second language" (Spanish, French, German, Italian, Portuguese, Chinese, Japanese, Korean) and a mode: each paragraph read in English and then in the chosen language, or the translation only. Same voice per speaker, cloned voices too; emotion/style tags carried over, English-only sfx dropped. The translation shows under the paragraph and its pieces light up as read (no word timing outside English). Remembered per book | Gemini Flash-Lite translation per paragraph (lazy, prefetch window only, cached per book + paragraph + language, per account with PER_USER); **Higgs TTS 3** `language` + `normalize` | works (live-checked on Alice in Spanish and Chinese, preset + cloned voice) | [be/translate.py, /api/translate, /api/tts/translated, fe/reader/bilingual.ts, BookText.tsx, PlayerBar.tsx] |
-| R17 | Read any text aloud (no book) | `POST /api/read/chunks` cuts any text (up to 50,000 characters) into pieces by the reader's own sentence and length rules, with offsets into the text sent; `POST /api/read/audio` voices one piece with word timings, an optional language and speed. The caller fetches piece by piece, so it pays only for what is played and can skip or seek. API only: the app's reader does not use it | Higgs TTS 3 | works (mocked tests; not yet run against live Boson) | [be/voiceface/readaloud.py, be/voiceface/sentences.py, be/voiceface/routes/read.py, tests/test_readaloud.py, tests/test_read_routes.py] |
+| R17 | Read any text aloud (no book) | `POST /api/read/chunks` cuts any text (up to 50,000 characters) into pieces by the reader's own sentence and length rules, with offsets into the text sent (Unicode code points); `POST /api/read/audio` voices one piece with word timings, an optional language and speed. The caller fetches piece by piece, so it pays only for what is played and can skip or seek. API only: the app's reader does not use it | Higgs TTS 3 | works (mocked tests; not yet run against live Boson) | [be/voiceface/readaloud.py, be/voiceface/sentences.py, be/voiceface/routes/read.py, tests/test_readaloud.py, tests/test_read_routes.py] |
 
 ## 3. Voices, faces & lip-sync
 
@@ -196,7 +196,7 @@ Tests: the backend has about 1,080 test functions in 80 files (pytest, every pro
 | E6 | Singing | Songs and sung verse after a "sang:" lead-in are sung (Alice lullaby, Sorting Hat…). Recited verse is left alone | `<|>` | #74 | partial (known misses: Toad's song, some stanzas) | [delivery.is_sing_lead_in, ttschunks.sing_offset] |
 | E7 | Natural reading speed | Opt-in. 0.75x/1.25x/1.5x use Boson speed tags instead of browser playbackRate | `speed_slow/fast/very_fast` | works | [fe/reader/naturalSpeed.ts, delivery.apply_speed] |
 | E8 | Tag residue stripping | Removes tag words glued to timestamps, so highlighting stays aligned | — | works | [delivery.strip_tag_residue] |
-| E9 | Chunk-rules auto-upgrade | Books stamped with an older `CHUNK_RULES_VERSION` (now 2) are rechunked on load and at startup. Only changed chunks are re-voiced | — | works | [ttschunks.rechunk_book, books.schedule_all_upgrades] |
+| E9 | Chunk-rules auto-upgrade | Books stamped with an older `CHUNK_RULES_VERSION` (now 3) are rechunked on load and at startup. Only changed chunks are re-voiced | — | works | [ttschunks.rechunk_book, books.schedule_all_upgrades] |
 | E10 | Sentence-aligned chunking | Chunks of at most 280 characters, one voice per speaker | — | partial (number expansion after packing can reach ~500 chars) | [be/ttschunks.py] |
 | E11 | Character prosody tags | Per-voice pitch/speed tags (presets). Dropped in Two voices mode | prosody tags | partial | [cast.py tags_for] |
 
@@ -280,7 +280,7 @@ Same image with `PUBLIC_API=true` (entry `app.asgi:app`), Cloud Run service `tal
 
 | ID | Feature | What it does | Key tech | Status | Code |
 |---|---|---|---|---|---|
-| DX1 | Backend tests | About 1,081 tests in 80 files, with every provider faked | pytest | works | [backend/tests] |
+| DX1 | Backend tests | About 1,580 tests in 97 files, with every provider faked | pytest | works | [backend/tests] |
 | DX2 | Tests never call real Google | No GCP project by default, and real genai clients are blocked | — | works | [tests/conftest.py] |
 | DX3 | Frontend tests | About 676 cases in 80 files: fake socket, fake clock and fake media for barge-in, hands-free, lip-sync and tools. Plus `tsc` typecheck | vitest | works | [frontend/test] |
 | DX4 | Offline pipeline | `scripts/run_all.py --plan` runs ingest_series, summaries, cast, segment, attribute, minor_voices, resegment, repersona, chunk_tts, index_vertex | Claude/Gemini, Vertex | works | [scripts/run_all.py, preprocess/*] |

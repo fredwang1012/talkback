@@ -93,6 +93,51 @@ def test_a_long_text_without_sentence_ends_or_spaces_stays_fast():
         assert squash("".join(out)) == squash(text)
 
 
+def test_line_breaks_tabs_and_other_spaces_are_word_gaps():
+    """A long run with no sentence end is cut between words whatever white space separates them (text copied from a
+    PDF or a table), never inside a word."""
+    words = ["apple", "banana", "cherry", "dragonfruit", "elderberry"]
+    for gap in ("\n", "\t", " ", "\r\n", " \n"):
+        text = gap.join(words * 24)
+        out = pieces(text)
+        assert len(out) > 1 and all(len(c) <= 280 for c in out)
+        assert all(set(c.split()) <= set(words) for c in out), gap
+        assert all(c == c.strip() for c in out), gap
+        assert squash("".join(out)) == squash(text)
+
+
+def test_no_chunk_is_only_white_space_or_edged_with_it():
+    assert pieces("word" + "\t" * 700 + "word.") == ["word", "word."]
+    assert pieces("word" + " " * 700 + "word.") == ["word", "word."]
+    out = pieces("word  " * 200)
+    assert len(out) > 1 and all(c == c.strip() for c in out)
+
+
+def test_a_piece_with_nothing_to_say_is_left_out():
+    text = "Hello there.\n\n<|sfx:laughter|>\n\nBye."
+    assert pieces(text) == ["Hello there.", "Bye."]
+
+
+def test_old_mac_line_ends_and_paragraph_separators_break_paragraphs_too():
+    assert pieces("One\r\rTwo") == ["One", "Two"]
+    assert pieces("One Two") == ["One", "Two"]
+    assert pieces("One\r\nTwo") == ["One\r\nTwo"]          # one line break of any kind is still a space
+    assert pieces("One\rTwo") == ["One\rTwo"]
+
+
+def test_the_work_is_linear_in_the_text_whatever_it_holds(monkeypatch):
+    """Thousands of tiny sentences with a number in each used to spell out the same growing chunk again for every
+    sentence added to it (about 45 times the text in all). Counted, not timed, so it does not depend on the machine."""
+    spelled = []
+    real = readaloud.normalize_for_tts
+    monkeypatch.setattr(readaloud, "normalize_for_tts", lambda t: (spelled.append(len(t)), real(t))[1])
+    for text in ("1! " * 16_666, ("1! " + "! " * 138) * 180, "^! " * 16_666, "≥≥≥≥≥≥≥≥≥≥≥≥ and " * 2_900):
+        spelled.clear()
+        out = pieces(text)
+        assert sum(spelled) <= 6 * len(text), (text[:12], sum(spelled) / len(text))
+        assert out and all(len(c) <= 280 for c in out) and squash("".join(out)) == squash(text)
+
+
 def test_tts_input_spells_out_english_and_leaves_other_languages_as_written():
     assert readaloud.tts_input("He had 3 cats\nin 1888.") == "He had three cats in eighteen eighty-eight."
     assert readaloud.tts_input("Il a 3 chats.", "fra") == "Il a 3 chats."

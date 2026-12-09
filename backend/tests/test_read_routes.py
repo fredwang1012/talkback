@@ -124,12 +124,56 @@ def test_audio_rejects_bad_input(boson):
     assert bodies == []
 
 
+def words_of(text, out):
+    return [(w["char_start"], text[w["char_start"]:w["char_end"]]) for w in out["timestamps"]]
+
+
 def test_audio_strips_caller_tags_but_times_the_text_as_sent(boson):
     client, bodies = boson
     text = "<|sfx:laughter|>It was fine."
     out = client.post("/api/read/audio", json={"text": text, "voice": "marcus"}).json()
     assert bodies[0]["input"] == "It was fine."
-    assert [text[w["char_start"]:w["char_end"]] for w in out["timestamps"]][:2] == ["<|sfx:laughter|>It", "was"]
+    assert words_of(text, out)[:2] == [(16, "It"), (19, "was")]     # the words themselves, not the tag glued to them
+
+
+def test_a_cached_piece_is_timed_for_the_text_this_caller_sent(boson):
+    """Different texts can come to the same spoken text (tags, white space, numbers written out), so they share one
+    cached clip. The timings must still index the text of the call that asked."""
+    client, bodies = boson
+    first = "<|sfx:laughter|>It  was fine."
+    a = client.post("/api/read/audio", json={"text": first, "voice": "marcus"}).json()
+    b = client.post("/api/read/audio", json={"text": "It was fine.", "voice": "marcus"}).json()
+    assert len(bodies) == 1 and b["cached"] is True and a["audio_url"] == b["audio_url"]
+    assert words_of(first, a)[:2] == [(16, "It"), (20, "was")]
+    assert words_of("It was fine.", b)[:2] == [(0, "It"), (3, "was")]
+
+
+def test_a_read_aloud_call_does_not_leave_its_timings_for_the_book_reader(boson):
+    """The clip cache is shared with /api/tts and /api/speak: a later caller with another text for the same clip gets
+    timings for its own text, not the ones this route stored."""
+    import asyncio
+    from app.voiceface import tts_cache
+    client, _ = boson
+    client.post("/api/read/audio", json={"text": "<|sfx:laughter|>It was fine.", "voice": "marcus"})
+    out = asyncio.run(tts_cache.get_or_create(vdeps.boson, "It was fine.", "marcus", "It was fine."))
+    assert out["cached"] is True and words_of("It was fine.", out)[:2] == [(0, "It"), (3, "was")]
+
+
+def test_an_older_cache_entry_keeps_its_stored_timings_except_for_read_aloud(boson):
+    """Entries written before the cache recorded which text they were timed for: the book reader gets them exactly as
+    stored (no change for existing books); read-aloud times them again for its own text."""
+    import asyncio
+    from app.voiceface import tts_cache
+    client, _ = boson
+    client.post("/api/read/audio", json={"text": "It was fine.", "voice": "marcus"})
+    meta = next((settings.data_dir / "cache" / "tts").glob("*.json"))
+    old = json.loads(meta.read_text(encoding="utf-8"))
+    stored = [{"start": 0.0, "end": 0.2, "char_start": 7, "char_end": 9}]
+    meta.write_text(json.dumps({"timestamps": stored, "raw": old["raw"]}), encoding="utf-8")   # the old format
+    book = asyncio.run(tts_cache.get_or_create(vdeps.boson, "It was fine.", "marcus", "It was fine."))
+    assert book["timestamps"] == stored
+    read = client.post("/api/read/audio", json={"text": "It was fine.", "voice": "marcus"}).json()
+    assert words_of("It was fine.", read)[:2] == [(0, "It"), (3, "was")]
 
 
 def test_audio_speed_is_a_tag_and_its_own_cache_entry(boson):
@@ -154,8 +198,12 @@ def test_audio_needs_the_access_token(boson, monkeypatch):
 
 
 def test_a_chunk_from_the_split_is_always_accepted_by_audio(boson):
-    """The two calls fit together: every piece /api/read/chunks returns is within what /api/read/audio takes."""
+    """The two calls fit together: every piece /api/read/chunks returns is within what /api/read/audio takes, and has
+    something to say."""
     client, _ = boson
-    text = "x" * 900 + " " + "∑∫∏∂∇ " * 120 + "\n\n" + "In 1888 there were 777,777 of them. " * 10
-    for c in client.post("/api/read/chunks", json={"text": text}).json()["chunks"]:
+    text = ("x" * 900 + " " + "∑∫∏∂∇ " * 120 + "\n\n" + "In 1888 there were 777,777 of them. " * 10
+            + "\n\n<|sfx:laughter|>\n\nword" + "\t" * 700 + "word.\n\n" + "apple\nbanana\ncherry\n" * 60)
+    chunks = client.post("/api/read/chunks", json={"text": text}).json()["chunks"]
+    assert len(chunks) > 10
+    for c in chunks:
         assert client.post("/api/read/audio", json={"text": c["text"], "voice": "marcus"}).status_code == 200

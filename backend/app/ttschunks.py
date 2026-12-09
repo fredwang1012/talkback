@@ -23,8 +23,6 @@ DEFAULT_VOICE = "default"
 log = logging.getLogger("talkback.ttschunks")
 
 
-
-
 def build_tts_text(spoken: str, voice_tags: str, emotion: str | None, style: str | None = None,
                    sfx: bool = False, *, tag: str = "", expressive: str | None = None, pause: str | None = None,
                    language: str | None = None) -> str:

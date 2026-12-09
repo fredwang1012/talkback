@@ -62,7 +62,9 @@ async def read_audio(req: ReadAudioRequest, request: Request):
     if not tts_cache.is_cached(tts_text, req.voice, **extra) and not deps.tts_bucket.allow(deps.rate_key(request)):
         raise HTTPException(429, "Too many new audio requests; wait a moment.")
     try:
-        out = await tts_cache.get_or_create(deps.boson, tts_text, req.voice, req.text, **extra)
+        # timed against the text as sent (tags blanked in place), whichever caller's text first made the clip
+        out = await tts_cache.get_or_create(deps.boson, tts_text, req.voice, readaloud.timing_text(req.text),
+                                            realign=True, **extra)
     except (BosonError, RuntimeError) as e:
         raise deps.boson_http_error(e)
     return {"voice": req.voice, **out}

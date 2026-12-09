@@ -52,7 +52,7 @@ def ends_with_abbreviation(before: str) -> bool:
 
 def sentence_spans(text: str, language: str | None = None) -> list[tuple[int, int]]:
     """Return (start, end) offsets of sentences; spans cover all non-whitespace text. Linear in len(text).
-    `language` (ISO 639-3, Book.language): None or "eng" keeps the English rules."""
+    `language` (ISO 639-3; a book passes Book.language): None or "eng" keeps the English rules."""
     if not tts_lang.is_english(language):
         return _foreign_sentence_spans(text, language)
     spans: list[tuple[int, int]] = []
@@ -148,12 +148,18 @@ def _fit(text: str, base: int, s: int, e: int, limit: int, measure: Callable[[in
     return [q for a, b in pieces for q in _fit(text, base, a, b, limit, measure)]
 
 
-def pack(text: str, base: int, language: str | None, measure: Callable[[int, int], int]) -> list[tuple[int, int]]:
+def pack(text: str, base: int, language: str | None, measure: Callable[[int, int], int], *,
+         additive: bool = False) -> list[tuple[int, int]]:
     """Whole sentences of `text` packed greedily up to max_chars(language) (over-long sentences split first), as
     offsets shifted by `base` (where `text` starts in the caller's own text).
 
     `measure(s, e)` is the length of what is actually read for that span, in the same shifted offsets: the limit
-    bounds the spoken text, which can be longer than the written one (numbers and simple math spelled out)."""
+    bounds the spoken text, which can be longer than the written one (numbers and simple math spelled out).
+
+    By default a chunk is measured whole each time a sentence joins it, which is exact and what books are cut with,
+    but costs up to a chunk's length per sentence. `additive` takes a chunk's length as the sum of its sentences plus
+    the gaps between them instead: each sentence is measured once, so the work stays linear for any caller's text
+    (thousands of two-character sentences with a number in each)."""
     limit = max_chars(language)
     pieces: list[tuple[int, int]] = []
     for s, e in sentence_spans(text, language):
@@ -163,8 +169,18 @@ def pack(text: str, base: int, language: str | None, measure: Callable[[int, int
             pieces.append((base + s, base + e))
     pieces = [q for s, e in pieces for q in _fit(text, base, s, e, limit, measure)]
     groups: list[tuple[int, int]] = []
+    size = 0   # additive only: the length of the last group
     for s, e in pieces:
-        if groups and measure(groups[-1][0], e) <= limit:
+        if additive:
+            n = measure(s, e)
+            joined = size + (s - groups[-1][1]) + n if groups else 0
+            if groups and joined <= limit:
+                groups[-1] = (groups[-1][0], e)
+                size = joined
+            else:
+                groups.append((s, e))
+                size = n
+        elif groups and measure(groups[-1][0], e) <= limit:
             groups[-1] = (groups[-1][0], e)
         else:
             groups.append((s, e))
