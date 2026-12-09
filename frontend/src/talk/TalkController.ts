@@ -11,7 +11,7 @@ import type { TimingEvent } from "./speechGate";
 import { HANDS_FREE, HANDS_FREE_OVER_SPEECH, createEchoFloor, createVoiceGate } from "./handsFree";
 import { PRESS_PREROLL_MS } from "./TalkClient";
 import { transcriptionHint } from "./language";
-import { QUIZ_QUESTIONS, endsQuiz, parseIntent, quizGeminiQuery, quizTurnInstructions, type Quiz, type ToolOutcome, type ToolRunner } from "./tools";
+import type { Intent, Quiz, ToolOutcome, ToolRunner } from "./tools";
 
 /**
  * #135: how long to wait for the transcript of a server turn before saying "I didn't catch that". Boson never sends
@@ -138,6 +138,16 @@ export type AnswerFn = (
   query: string, readerPara: number, speakerId: string, onSentence: (text: string) => void, signal?: AbortSignal,
 ) => Promise<void>;
 
+/** Talkback's spoken commands and quiz rules (`TALK_COMMANDS` in talk/tools.ts), passed in by whoever has them: this
+ * file knows no book. Without them a question is never read as a command and no quiz runs. */
+export type TalkCommands = {
+  parseIntent: (text: string) => Intent | null;
+  quizQuestions: number;
+  endsQuiz: (text: string) => boolean;
+  quizTurnInstructions: (quiz: Quiz, n: number) => string;
+  quizGeminiQuery: (quiz: Quiz, n: number, answer: string) => string;
+};
+
 export interface TalkDeps {
   session: TalkSession;
   reader: ReaderControl;
@@ -158,6 +168,8 @@ export interface TalkDeps {
   onTranscript?: (text: string) => void;
   /** Runs a reader tool (#72) for the character: Realtime function calls, or a plain spoken command on the Gemini path. */
   tools?: ToolRunner;
+  /** What makes a plain sentence a command for `tools`, and the quiz that `quiz_me` starts. Without it: neither. */
+  commands?: TalkCommands;
   /** A tool ran: the chip to show in the chat ("Jumped to Chapter 3"). */
   onToolRun?: (chip: string) => void;
   /** The reader cut the answer being spoken off (barge-in, #10): mark its bubble; the next answer is told. */
@@ -813,8 +825,9 @@ export class TalkController {
   private quizTurn(query: string): { quiz: Quiz; n: number } | null {
     const q = this.quiz;
     this.quizPending = null;
-    if (!q) return null;
-    if (endsQuiz(query)) { this.endQuiz(); return null; }
+    const c = this.d.commands;
+    if (!q || !c) return null;
+    if (c.endsQuiz(query)) { this.endQuiz(); return null; }
     const n = q.answered + 1; // counted when this answer completes (afterAnswer), so a cut-off one is asked again
     this.quizPending = { quiz: q, n };
     return { quiz: q, n };
@@ -826,7 +839,7 @@ export class TalkController {
     const quiz = step ? null : this.quizTurn(query);
     if (this.d.answer && this.d.speaker) {
       // Gemini writes the answer (no Realtime, so no function calling): a plain spoken command is acted on here instead
-      const intent = this.d.tools && !step ? parseIntent(query) : null;
+      const intent = this.d.tools && this.d.commands && !step ? this.d.commands.parseIntent(query) : null;
       if (intent && this.d.tools) {
         const outcome = this.runTool(intent.name, intent.args);
         if (outcome.ok && outcome.ask) { void this.streamAndSpeak(turn, outcome.ask, r0); return; } // quiz / explain: Gemini answers it aloud
@@ -837,7 +850,7 @@ export class TalkController {
         return;
       }
       if (!step) this.startRound(turn, query, !!quiz);
-      void this.streamAndSpeak(turn, quiz ? quizGeminiQuery(quiz.quiz, quiz.n, query) : query, r0);
+      void this.streamAndSpeak(turn, quiz && this.d.commands ? this.d.commands.quizGeminiQuery(quiz.quiz, quiz.n, query) : query, r0);
       return;
     }
     if (!step) this.startRound(turn, query, !!quiz);
@@ -870,7 +883,7 @@ export class TalkController {
 
     this.set("answering");
     const a0 = this.d.now();
-    if (quiz) instructions = `${instructions}\n\n${quizTurnInstructions(quiz.quiz, quiz.n)}`;
+    if (quiz && this.d.commands) instructions = `${instructions}\n\n${this.d.commands.quizTurnInstructions(quiz.quiz, quiz.n)}`;
     // the question always goes with the request (spoken or typed): live, the model does not see the committed audio
     // turn (or any conversation item) when the response carries instructions (TalkClient.respond)
     this.d.session.respond(instructions, query);
@@ -1050,7 +1063,7 @@ export class TalkController {
     let outcome: ToolOutcome;
     try { outcome = (this.d.tools as ToolRunner)(name, args); } catch (e) { outcome = { ok: false, output: `The tool failed: ${e instanceof Error ? e.message : String(e)}`, chip: null }; }
     if (outcome.chip) this.d.onToolRun?.(outcome.chip);
-    this.quiz = outcome.ok && outcome.quiz ? { ...outcome.quiz, answered: 0 } : null; // quiz_me starts one; any other tool ends it
+    this.quiz = outcome.ok && outcome.quiz && this.d.commands ? { ...outcome.quiz, answered: 0 } : null; // quiz_me starts one; any other tool ends it
     this.quizPending = null;
     if (!outcome.ok) return outcome;
     if (outcome.moveTo !== undefined) this.resumeIndex = outcome.moveTo; // reading goes on there, if it goes on at all
@@ -1071,7 +1084,7 @@ export class TalkController {
     this.quizPending = null;
     if (p && this.quiz === p.quiz) { // the graded answer is complete: it counts; the last one ends the quiz
       p.quiz.answered = p.n;
-      if (p.n >= QUIZ_QUESTIONS) this.quiz = null;
+      if (p.n >= (this.d.commands?.quizQuestions ?? 0)) this.quiz = null;
     }
     if ((this.autoResume || this.forceResume) && this.resumeIndex !== null && this.wasPlayingBeforePress) {
       const turn = this.turn;

@@ -19,7 +19,7 @@ import { createSentenceSpeaker, type Clip } from "./sentencePlayer";
 import { addRoundAnswer, historyFor } from "./groupRound";
 import { createReplayPlayer, createReplayStore, runPcm, runSentences, type ReplayItem } from "./replay";
 import { TalkClient, type MicLike, type PlayerLike } from "./TalkClient";
-import { TalkController, type Latency, type ReaderControl, type TalkState } from "./TalkController";
+import { TalkController, type Latency, type ReaderControl, type TalkCommands, type TalkState } from "./TalkController";
 import type { ToolRunner } from "./tools";
 import { answerModeHere } from "./answerMode";
 
@@ -107,6 +107,10 @@ export type VoiceTalkArgs = {
   sessionTools?: () => readonly unknown[];
   /** Runs a tool the session called (#72). Without it the session has no tools, and no spoken command is acted on. */
   tools?: ToolRunner;
+  /** Talkback's spoken commands and quiz rules (`TALK_COMMANDS` in talk/tools.ts). With `tools`, a question that is
+   * a command ("read chapter 2") is run instead of asked, and `quiz_me` can start a quiz. Left out: neither happens.
+   * Read when the session starts, so pass the same object on every render. */
+  commands?: TalkCommands;
   /** A change of this value starts a new session (Talkback: the kind of book, which decides the tools). */
   sessionKey?: string;
   /** #140: a live preset face in a LiveKit room. While set, answers are spoken through it (its own audio and video, in
@@ -128,7 +132,7 @@ const noFace = () => null;
  * books: the host says where an answer's context comes from (`retrieve`), or writes the answer (`answer`). The real
  * mic, speaker and socket are created once per conversation. Talkback binds a book to it in `useTalk`.
  */
-export function useVoiceTalk({ conversationId, enabled, speakerId, voiceFor, health, retrieve, answer, reader = NO_READER, autoResume = false, faceIdFor = noFace, narratorFaceId = noFace, talkback = false, narratorVoice = null, language: contentLanguage, sessionTools = NO_TOOLS, tools, sessionKey, liveFace = null, route, onRoute }: VoiceTalkArgs): TalkUi {
+export function useVoiceTalk({ conversationId, enabled, speakerId, voiceFor, health, retrieve, answer, reader = NO_READER, autoResume = false, faceIdFor = noFace, narratorFaceId = noFace, talkback = false, narratorVoice = null, language: contentLanguage, sessionTools = NO_TOOLS, tools, commands, sessionKey, liveFace = null, route, onRoute }: VoiceTalkArgs): TalkUi {
   const [state, setState] = useState<TalkState>("reading");
   const [caption, setCaption] = useState("");
   const [toast, setToast] = useState<string | null>(null);
@@ -213,12 +217,13 @@ export function useVoiceTalk({ conversationId, enabled, speakerId, voiceFor, hea
     sessionSpeaker.current = latest.current.speakerId;
     clientRef.current?.resetConversation();
   };
-  const latest = useRef({ reader, voiceFor, speakerId, faceIdFor, narratorFaceId, tools, route, onRoute, retrieve, answer, sessionTools });
+  const latest = useRef({ reader, voiceFor, speakerId, faceIdFor, narratorFaceId, tools, commands, route, onRoute, retrieve, answer, sessionTools });
   // #140: read per reply, never a dependency of the session effect (a rebuild would drop a question asked meanwhile)
   const liveRef = useRef<LiveFace | null>(liveFace);
   liveRef.current = liveFace;
-  latest.current = { reader, voiceFor, speakerId, faceIdFor, narratorFaceId, tools, route, onRoute, retrieve, answer, sessionTools };
+  latest.current = { reader, voiceFor, speakerId, faceIdFor, narratorFaceId, tools, commands, route, onRoute, retrieve, answer, sessionTools };
   const hasTools = !!tools;
+  const hasCommands = !!commands;
 
   useEffect(() => {
     if (!enabled) return;
@@ -325,6 +330,7 @@ export function useVoiceTalk({ conversationId, enabled, speakerId, voiceFor, hea
       voiceFor: (id) => latest.current.voiceFor(id),
       // only with a tool runner: without one the controller has no tools at all, so where the answer is written
       // outside the session a question that reads like a Talkback spoken command ("quiz me") is asked, not swallowed
+      commands: latest.current.commands,
       tools: hasTools ? (name, args) => {
         const run = latest.current.tools;
         if (!run) return { ok: false, output: "Tools are not available here.", chip: null };
@@ -379,7 +385,7 @@ export function useVoiceTalk({ conversationId, enabled, speakerId, voiceFor, hea
     }, setReplayingId, (e) => setToast(e instanceof Error ? e.message : String(e)));
     return () => {
       replayer.current?.stop(); replayer.current = null; narration.current?.reset(); gate.reset(); sync?.leave(); talk?.dispose(); client.close(); controller.current = null; clientRef.current = null; setState("reading"); setSpeaking(false); setHandsFreeState(false); setSearching(false); };
-  }, [conversationId, enabled, viaGemini, sessionKey, hasTools]);
+  }, [conversationId, enabled, viaGemini, sessionKey, hasTools, hasCommands]);
 
   useEffect(() => { controller.current?.setAutoResume(autoResume); }, [autoResume, enabled]);
   useEffect(() => { controller.current?.setTalkback(talkback); }, [talkback, enabled]);

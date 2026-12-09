@@ -76,14 +76,16 @@ describe("talk boundary", () => {
     expect(modules.filter((m) => m.startsWith("../pages") || (m.startsWith("../reader") && m !== "../reader/readAloud"))).toEqual([]);
   });
 
-  it("the only book code the hook still loads comes through the controller (its quiz and spoken commands)", () => {
-    expect(bookBound(closure("talk/useVoiceTalk.ts"))).toEqual(["talk/sections.ts", "talk/tools.ts"]);
-    expect(bookBound(closure("talk/useVoiceTalk.ts", ["talk/TalkController.ts -> talk/tools.ts"]))).toEqual([]);
+  it("the book-free hook and the turn controller load no book code at all", () => {
+    // the quiz and the spoken commands are Talkback's: they are passed in (`commands`), not imported
+    expect(bookBound(closure("talk/TalkController.ts"))).toEqual([]);
+    expect(bookBound(closure("talk/useVoiceTalk.ts"))).toEqual([]);
   });
 
   it("Talkback's hook is the wrapper: it binds the book to the book-free hook", () => {
     const imports = runtimeImports(resolve(SRC, "talk/useTalk.ts"));
     expect(imports.some((i) => i.from === "./useVoiceTalk" && i.names.includes("useVoiceTalk"))).toBe(true);
     expect(imports.filter((i) => i.from === "../api").flatMap((i) => i.names).sort()).toEqual(["fetchRetrieve", "streamAnswer"]);
+    expect(imports.some((i) => i.from === "./tools" && i.names.includes("TALK_COMMANDS"))).toBe(true); // and its commands
   });
 });
