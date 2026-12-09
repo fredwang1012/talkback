@@ -12,7 +12,8 @@ and then reading continues. Users can upload their own PDF or .txt books. Gemini
 splits the dialogue by speaker, and writes recap notes. Textbooks get study notes, figures and LaTeX equations.
 
 Related documents: [FEATURES.md](FEATURES.md) (every feature, with status and known gaps) and
-[HOW-IT-WORKS.md](HOW-IT-WORKS.md) (how each feature works, step by step).
+[HOW-IT-WORKS.md](HOW-IT-WORKS.md) (how each feature works, step by step). To use the voice and face layer without
+the books: [VOICE-AND-FACE.md](VOICE-AND-FACE.md).
 
 ## Contents
 
@@ -52,7 +53,10 @@ flowchart LR
     RT["higgs-realtime-1.5-preview WSS<br/>(falls back to higgs-realtime)<br/>+ higgs-stt-3.1 transcription"]
     AV["higgs-avatar<br/>/v1/videos, /v1/videos/stream"]
     VC["Voice clone<br/>/v1/audio/voices"]
+    LV["Live avatar sessions (optional)<br/>/v1/avatars, /v1/avatar/sessions"]
   end
+
+  LK["LiveKit Cloud room (optional)<br/>live face audio and video"]
 
   subgraph GCP["Google Cloud (author's deployment)"]
     IAP["IAP (Google sign-in)"]
@@ -69,6 +73,9 @@ flowchart LR
   BE -->|"httpx, Bearer BOSON_API_KEY"| TTS
   BE --> AV
   BE --> VC
+  BE -->|"start / release, tokens for the room"| LV
+  LV -->|"the avatar joins"| LK
+  FE -->|"livekit-client: reply audio out, face in"| LK
   BE -->|"mint client secret"| RT
   BE -->|"google-genai, ADC"| VX
   BE -->|"GCS FUSE mount /app/data"| GCS
@@ -339,8 +346,9 @@ book's text lives in one package: the Boson client, the TTS cache and its text r
 `textnorm.py`, `tts_lang.py`, `delivery.py`, `emotion.py`), where spoken text is cut (`sentences.py`) and the
 book-free read-aloud built on it (`readaloud.py`), the clip helpers (`mp3dur.py`, `mp4join.py`), the face and
 voice libraries (`faces.py`, `voices.py`), live faces (`live_avatar.py`), its own `deps.py` (the one Boson client,
-the rate limits of the voice and face routes, the rate key, the access gate) and its routes
-(`voiceface/routes/`: `speak`, `read`, `avatar`, `faces`, `voices`, `realtime`, `live`, `clip`). The package imports only
+the rate limits of the voice and face routes, the rate key, the access gate), its routes
+(`voiceface/routes/`: `speak`, `read`, `avatar`, `faces`, `voices`, `realtime`, `live`, `clip`) and `standalone.py`,
+which serves just these routes as an app of its own ([VOICE-AND-FACE.md](VOICE-AND-FACE.md)). The package imports only
 itself and `app.config`, `app.users`, `app.ratelimit` and `app.usage`; book code imports the package, never the other
 way round (`tests/test_voiceface_boundary.py` fails if an import in the package breaks that). What needs a book or Gemini stays outside:
 `routes/tts.py` (read mode), `routes/book_avatars.py` (pre-rendered book clips), `routes/face_detect.py`,
@@ -378,6 +386,11 @@ The deployed service does not set it: IAP is the gate there.
 | `POST /api/avatar/talk` | render one lip-sync clip (render, poll, download) | Boson `higgs-avatar` `/v1/videos` |
 | `POST /api/avatar/stream` | proxy Boson's fragmented MP4 stream, teed to the cache | Boson `/v1/videos/stream` |
 | `POST /api/voices/clone`, `DELETE /api/voices/{id}`, `GET /api/voices`, `GET /api/voices/faces` | voice cloning and listing | Boson `/v1/audio/voices` |
+| `POST /api/voices/preview` | hear a recording as a voice before saving it (nothing is stored at Boson) | Boson `higgs-tts-3` with reference audio |
+| `GET /api/voices/account`, `POST /api/voices/import` | voices already on the Boson account that this library has not saved, and saving one (owner or local run only) | Boson `/v1/audio/voices` |
+| `GET /api/live-avatar` | whether live faces are set up here, and Boson's preset faces | Boson `GET /v1/avatars` |
+| `POST /api/live-avatar/sessions`, `DELETE /api/live-avatar/sessions/{id}` | start a live face (a new LiveKit room, two tokens, Boson's avatar joins it) and release it; one per account, `LIVE_AVATAR_MAX_SESSIONS` on the server, 503 `live_unavailable` when no slot is free | Boson `/v1/avatar/sessions` |
+| `POST /api/clip/answer` | one MP4 of a whole answer: its cached lip-sync clips joined in order, or its audio over a still picture. Never renders | - |
 | `POST /api/faces`, `GET /api/faces`, `DELETE /api/faces/{id}`, `POST /api/faces/{id}/animate`, `POST /api/faces/detect` | face library, talk and idle loops, face box | Boson TTS + avatar, Gemini |
 | `GET/PUT /api/books/{id}/cast` | per-book cast settings | - |
 | static `/media/tts`, `/media/avatar` (`LipsyncFiles`, per-user), `/portraits` (`PortraitFiles`, per-user), `/` (frontend dist) | | - |
@@ -425,6 +438,7 @@ flowchart TB
     SG["startGate.ts"]
     FS["faceSync.ts + driftController.ts"]
     AVS["avatarStream.ts (MSE, fMP4)<br/>clipVideo.ts"]
+    LIVEF["liveFace.ts (LiveKit room, lk.audio_stream)<br/>livePlayers.ts, useLiveFace.ts"]
     CHAT["chatLog.ts, replay.ts,<br/>answerEmotion.ts, language.ts"]
   end
 
@@ -930,7 +944,8 @@ flowchart TB
 | Kill switches | `budget-stop` function, closing `talkback-public` (remove the `allUsers` invoker), `UPLOAD_ENRICH=false`, `WEB_SEARCH=false`, `--no-iap` toggle | |
 
 Rate limits in `deps.py` and `voiceface/deps.py` (per account or per IP, per 60 s unless noted): token 10, tts 120 (cache misses only), clone 5,
-answer 20, retrieve 30, upload 6, describe 12, avatar 12, face upload 10, face detect 12, read chunks 30. The public service has its
+answer 20, retrieve 30, upload 6, describe 12, avatar 12, face upload 10, face detect 12, read chunks 30, live face starts 6,
+answer clip downloads 6. The public service has its
 own buckets: enrich 1 per IP per hour, poll 120, answer 20, small 30, face 10 per hour, equation tickets 2 per hour,
 equation requests 60.
 
@@ -945,6 +960,8 @@ equation requests 60.
 | Backend | `/api/avatar/stream` | `POST /v1/videos/stream` | `higgs-avatar` | streaming fMP4 (H.264 High 3.0 + AAC-LC), proxied to MSE |
 | Backend | `/api/voices/clone`, `DELETE /api/voices/{id}` | `POST/DELETE /v1/audio/voices` | voice clone | user voice clones (WAV at least 3 s, consent) |
 | Backend | `/api/realtime/token` | `POST /v1/realtime/client_secrets` | - | ephemeral key, `expires_after` 600 s |
+| Backend | `/api/live-avatar`, `/api/live-avatar/sessions` | `GET /v1/avatars`; `POST /v1/avatar/sessions`, `GET` / `DELETE /v1/avatar/sessions/{id}` | `higgs-avatar` | live faces: list the presets, start a session with a LiveKit transport (never retried: it holds a paid slot), check and release it |
+| Browser | `LiveFace` (`talk/liveFace.ts`) | the LiveKit Cloud room at `LIVEKIT_URL` (`livekit-client`) | - | reply audio to the avatar (byte stream `lk.audio_stream`, 24 kHz PCM16), its video and audio tracks back, RPCs `lk.clear_buffer`, `lk.playback_started`, `lk.playback_finished` |
 | Browser | `TalkClient.open` | `wss://api.boson.ai/v1/realtime?model=higgs-realtime-1.5-preview` (fallback `higgs-realtime`; `?rt=` overrides) | `higgs-realtime-1.5-preview`, `higgs-stt-3.1` | speech in, transcripts, semantic_vad / server_vad turns, function tools, spoken answers (Realtime path) |
 | Backend | `/api/answer` -> `GeminiAnswerer.stream_sentences` | Vertex `generate_content_stream` | `GEMINI_MODEL` (default `gemini-2.5-flash`) | in-character spoken answer. Optional `GoogleSearch` grounding tool. Location `GEMINI_LOCATION` or `GCP_REGION` |
 | Backend | `multilingual.translate` (from `/api/answer`, `/api/retrieve`) | Vertex `generate_content` | `GEMINI_MODEL` | non-English question to English for search (4 s limit) |
@@ -987,6 +1004,9 @@ noted. The cap columns show the deployed values; the code defaults are the safe 
 | `PUBLIC_GROUNDED_DAILY_CAP` | 50 | n/a | default 50 | |
 | `VS_COLLECTION` | `chunks` | default | n/a | Vector Search collection |
 | `USAGE_LOG_FILE` | true | false (Cloud Logging only) | false | `data/cache/usage.jsonl` |
+| `AVATAR_SIZE` | `640x640` | default | n/a | lip-sync video size; part of the clip cache key |
+| `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | empty | not set by the deploy scripts | n/a | live faces; off unless all three and the Boson key are set |
+| `LIVE_AVATAR_MAX_SECONDS` / `LIVE_AVATAR_MAX_SESSIONS` | 900 / 2 | default | n/a | one live face's cap / live faces held at once |
 | `UPLOAD_ENRICH` | true | true | n/a | |
 | `AUTO_RECHUNK` | true | default | n/a | |
 | `MINOR_VOICES` | true | default | n/a | two stand-in voices for uncast speakers |

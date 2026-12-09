@@ -10,7 +10,7 @@ Every feature below was checked against the code (main files in brackets). Paths
 |---|---|
 | 1. Library & uploads | 20 |
 | 2. Reading / read mode | 15 |
-| 3. Voices, faces & lip-sync | 21 |
+| 3. Voices, faces & lip-sync | 22 |
 | 4. Talkback: talk to characters | 24 |
 | 5. Voice agent & tools | 14 |
 | 6. Recap & summaries | 8 |
@@ -21,10 +21,10 @@ Every feature below was checked against the code (main files in brackets). Paths
 | 11. Public processing service (for clones) | 8 |
 | 12. Deployment & ops | 9 |
 | 13. Developer experience | 13 |
-| **Total** | **192** |
+| **Total** | **193** |
 
-By status: **179 works** and **13 partial or gap**. The partial ones are R15, V18, V20, T6, T12, T20, X6, E6, E10, E11 and C9. The real gaps are R7 (the #44 server position sync is missing from the code) and X12 (tables). Open issues and other known gaps are listed in the last section.
-Tests: the backend has about 1,580 test functions in 97 files (pytest, every provider faked). The frontend has about 675 `it`/`test` cases in 80 files (vitest).
+By status: **180 works** and **13 partial or gap**. The partial ones are R15, V18, V20, T6, T12, T20, X6, E6, E10, E11 and C9. The real gaps are R7 (the #44 server position sync is missing from the code) and X12 (tables). Open issues and other known gaps are listed in the last section.
+Tests: the backend runs about 1,590 tests in 98 files (pytest, every provider faked). The frontend has about 675 `it`/`test` cases in 80 files (vitest).
 
 ---
 
@@ -100,6 +100,7 @@ Tests: the backend has about 1,580 test functions in 97 files (pytest, every pro
 | V18 | Fallbacks | No face, an unbound face, or a failed or stalled render falls back to the talk loop or the still. iOS Safari (no MSE) gets render-then-play | — | partial (iOS slower; Realtime voice answers are audio-only, no lip-sync) | [faceSync.ts, reader/speechLevel.ts] |
 | V19 | Lip-sync cache & metering | Clips are cached per account and line. Avatar seconds come from mp3 frame headers (fixes a 4x under-count) | — | works | [be/voiceface/mp3dur.py, users.lipsync_dir] |
 | V20 | Voice baking (CLI) | Bakes a character's pitch/speed tags into a custom Boson voice, so read mode and Realtime sound the same | Boson TTS + voices | partial (script only, no UI) | [be/voice_bake.py, scripts/bake_voices.py] |
+| V21 | Live faces (#140) | A Boson preset face (Claire, Emma or James) rendered live into a LiveKit room: the reply audio is streamed to it and its own video and audio come back, so voice and lips are one stream. One per account, a server cap, released on leaving; falls back to clips when no slot is free. Faces of our own keep the clips | Higgs Avatar sessions, LiveKit | works *(unverified live)* | [be/voiceface/live_avatar.py, routes/live.py, fe/talk/liveFace.ts, livePlayers.ts] |
 
 ## 4. Talkback: talk to characters
 
@@ -280,7 +281,7 @@ Same image with `PUBLIC_API=true` (entry `app.asgi:app`), Cloud Run service `tal
 
 | ID | Feature | What it does | Key tech | Status | Code |
 |---|---|---|---|---|---|
-| DX1 | Backend tests | About 1,580 tests in 97 files, with every provider faked | pytest | works | [backend/tests] |
+| DX1 | Backend tests | About 1,590 tests in 98 files, with every provider faked | pytest | works | [backend/tests] |
 | DX2 | Tests never call real Google | No GCP project by default, and real genai clients are blocked | — | works | [tests/conftest.py] |
 | DX3 | Frontend tests | About 676 cases in 80 files: fake socket, fake clock and fake media for barge-in, hands-free, lip-sync and tools. Plus `tsc` typecheck | vitest | works | [frontend/test] |
 | DX4 | Offline pipeline | `scripts/run_all.py --plan` runs ingest_series, summaries, cast, segment, attribute, minor_voices, resegment, repersona, chunk_tts, index_vertex | Claude/Gemini, Vertex | works | [scripts/run_all.py, preprocess/*] |
@@ -292,6 +293,7 @@ Same image with `PUBLIC_API=true` (entry `app.asgi:app`), Cloud Run service `tal
 | DX10 | Voice/face CLIs | `clone_voice.py --i-have-consent`, `make_face_loops.py`, `bake_voices.py` | Boson | works | [scripts/] |
 | DX11 | Debug drawer | Backtick opens an event log plus a running estimate of the session's Boson spend (TTS, audio in/out, avatar) | — | works | [fe/ui/DebugDrawer.tsx, fe/spend.ts] |
 | DX12 | Degrade-gracefully setup | `.env.example` with a key/degrade table. Runs locally without GCP (BM25, Realtime answers). Vite dev proxy | — | works | [.env.example, README] |
+| DX13 | Voice and face layer on its own | `app.voiceface.standalone` serves only the voice and face routes (read aloud, Realtime keys, lip-sync, voices, faces, live faces) with no books loaded; needs only `BOSON_API_KEY`. [VOICE-AND-FACE.md](VOICE-AND-FACE.md) | FastAPI | works | [be/voiceface/standalone.py, tests/test_voiceface_standalone.py] |
 
 ---
 

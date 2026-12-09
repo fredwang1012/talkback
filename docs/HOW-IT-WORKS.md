@@ -3,8 +3,8 @@
 Written from the code (backend `backend/app`, frontend `frontend/src`, `preprocess/`,
 `scripts/`).
 Paths are relative to the repository root. "Unconfirmed" marks anything that could not be verified from the code alone.
-See also [ARCHITECTURE.md](ARCHITECTURE.md) (diagrams, APIs, configuration) and [FEATURES.md](FEATURES.md) (feature list
-with status).
+See also [ARCHITECTURE.md](ARCHITECTURE.md) (diagrams, APIs, configuration), [FEATURES.md](FEATURES.md) (feature list
+with status) and [VOICE-AND-FACE.md](VOICE-AND-FACE.md) (using the voice and face layer without the books).
 
 ---
 
@@ -31,6 +31,8 @@ External services and models:
 | Boson keys | `POST /v1/realtime/client_secrets` (TTL 600 s) | ephemeral browser key per connection |
 | Boson Avatar | `higgs-avatar`, `AVATAR_SIZE` (default 640x640; 480x640 and 640x480 are cheaper), `POST /v1/videos` (+poll) and `POST /v1/videos/stream` (fMP4) | lip-sync clips, talk/idle loops |
 | Boson voices | `POST /v1/audio/voices`, `DELETE /v1/audio/voices/{id}` | voice cloning |
+| Boson live avatar | `GET /v1/avatars`, `POST /v1/avatar/sessions`, `GET` / `DELETE /v1/avatar/sessions/{id}` (`higgs-avatar`) | live faces (9.5), only when LiveKit is set up |
+| LiveKit Cloud | a room at `LIVEKIT_URL`; the browser joins with `livekit-client` | carries the reply audio to the live face and its video and audio back |
 | Vertex Gemini | `GEMINI_MODEL` default `gemini-2.5-flash`; processing `ENRICH_GEMINI_MODEL` (deploy sets `gemini-2.5-flash-lite`) | answers, translation, upload enrichment, equations, face box, describe |
 | Vertex embeddings | `gemini-embedding-001`, 768 dims | Vector Search index and queries |
 | Vertex Vector Search 2.0 | REST `vectorsearch.googleapis.com/v1/.../dataObjects` | cloud retrieval (vector + text search) |
@@ -636,6 +638,67 @@ speech is audible (`reader/FaceView.tsx`). Layers are never swapped (no black fl
   after 220 ms, so the gap between prefetched sentences does not flash the idle face. Realtime answers (PCM through
   `RingPlayer`) have **no lip-sync clip**; they use this loop.
 - The next chunk's reader loops are preloaded (`readFace.loopsToPreload`) so a speaker change starts on time.
+
+### 9.5 Live faces
+
+One of Boson's preset avatars (`GET /v1/avatars`: Claire, Emma, James) rendered live into a LiveKit Cloud room (#140).
+The voice the reader hears and the lips they see come from one stream, so there is no clip to keep in step. It is off
+unless `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` and the Boson key are all set
+(`settings.live_avatar_enabled`). Faces of our own cannot be live: Boson has no API to make an avatar from a photo, so
+they keep the per-sentence clips (9.1).
+
+```mermaid
+sequenceDiagram
+  participant UI as LiveFace (browser)
+  participant API as /api/live-avatar
+  participant B as Boson /v1/avatar/sessions
+  participant LK as LiveKit room
+  UI->>API: GET /api/live-avatar
+  API-->>UI: {enabled, avatars}
+  UI->>API: POST /api/live-avatar/sessions {avatar_id}
+  Note over API: new room, two tokens signed with LIVEKIT_API_SECRET
+  API->>B: POST /v1/avatar/sessions (higgs-avatar, LiveKit transport, the avatar's token)
+  B->>LK: the avatar joins as boson-avatar
+  API-->>UI: {session, url, token, identity, avatar_identity, expires_at, max_seconds}
+  UI->>LK: connect(url, token), wait up to 10 s for the avatar
+  loop each reply
+    UI->>LK: byte stream lk.audio_stream (24 kHz PCM16 mono), closed to end the segment
+    LK-->>UI: the avatar's video and audio tracks
+    LK-->>UI: RPC lk.playback_started, lk.playback_finished
+  end
+  UI->>LK: RPC lk.clear_buffer (barge-in)
+  UI->>API: DELETE /api/live-avatar/sessions/{id}
+  API->>B: DELETE /v1/avatar/sessions/{id}
+```
+
+- **Server** (`voiceface/routes/live.py`, `voiceface/live_avatar.py`). The two LiveKit tokens are HS256 JWTs made in
+  `mint_token`, with no LiveKit SDK. The avatar's token may only publish (camera and microphone, `kind: agent`,
+  attribute `lk.publish_on_behalf` = the reader's identity); the reader's may publish and subscribe. Both outlive the
+  session cap by 300 s. The room (`talkback-<random>`) and the reader's identity are new for every session, so one
+  account's room cannot be guessed by another.
+- **Slots.** Boson bills a live session for as long as it is held, and slots are scarce. So: one session per account
+  (an older one is released first; 409 while one is still starting), at most `LIVE_AVATAR_MAX_SESSIONS` (2) on this
+  server, each capped at `LIVE_AVATAR_MAX_SECONDS` (900 s), and 6 starts per minute per account or IP
+  (`live_avatar_bucket`). When the server is full it first asks Boson about each session it holds and forgets the ones
+  that have ended (a tab closed without a release). Still full, or Boson answering 429 or 503 for capacity, is a 503
+  with code `live_unavailable`: the browser keeps the clips. Anonymous visitors of a `PER_USER` deploy get 403 (they
+  share one namespace, so one could end another's session). The session list is in memory; after a restart Boson still
+  ends each session at its cap or when everyone has left the room.
+- **Browser** (`talk/liveFace.ts`). `livekit-client` is loaded only when a live face starts. Each spoken segment is one
+  byte stream on topic `lk.audio_stream` (attributes `sample_rate: 24000`, `num_channels: 1`), addressed to the avatar;
+  closing the stream ends the segment. Boson's docs only promise the "finished" report, so a start is assumed 400 ms
+  after the first bytes, and a segment whose report never comes ends after its audio's own length plus 4 s: a turn
+  never hangs on a lost report. If the room cannot be joined or the avatar is not there within 10 s, the session is
+  released and the answer uses clips.
+- **Two ways an answer reaches it** (`talk/livePlayers.ts`). Realtime answers: each PCM delta goes straight to the
+  avatar (`LivePlayer`). Gemini and text-mode answers: each sentence's `/api/speak` MP3 is decoded and resampled to
+  24 kHz PCM in the browser (`clipToPcm`) and sent as one segment (`createLiveSpeaker`). Nothing plays locally: the
+  avatar's own audio track is what the reader hears. `RoutedPlayer` and `createRoutedSpeaker` choose per reply between
+  the live face and the usual local path, so the talk session is not rebuilt when a live face starts or ends.
+- **When it runs** (`talk/useLiveFace.ts`, `reader/LiveFaceView.tsx`). The pick is remembered per browser
+  (`talkback:liveFace`). A session is held only while the Talkback view or the expanded face player is open; leaving,
+  picking Off or closing the page (`pagehide`, a `keepalive` DELETE) releases it. When no slot is free the pick stays,
+  answers use the usual clips, and a note says so.
 
 ---
 
