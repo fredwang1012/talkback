@@ -376,6 +376,21 @@ def test_route_joins_the_cached_clips_and_never_renders(tmp_path, monkeypatch):
     assert calls == []
 
 
+def test_route_needs_no_book(tmp_path, monkeypatch):
+    """The voice and face layer on its own has no book: `book_id` may be left out. It only ever named the file."""
+    client, calls, face, folder = route_env(tmp_path, monkeypatch)
+    clip_path(face, folder).write_bytes(fmp4([[b"v0", b"v1"]], [[b"a0"]]))
+    r = client.post("/api/clip/answer", json={"speaker": "The Guide", "sentences": [SENT]})
+    assert r.status_code == 200 and r.headers["content-type"] == "video/mp4"
+    assert r.headers["content-disposition"] == 'attachment; filename="talkback-The-Guide.mp4"'
+    r = client.post("/api/clip/answer", json={"sentences": [SENT]})
+    assert r.status_code == 200
+    assert r.headers["content-disposition"] == 'attachment; filename="talkback-answer.mp4"'
+    # a book that is named is still checked
+    assert client.post("/api/clip/answer", json={"book_id": "", "sentences": [SENT]}).status_code == 404
+    assert calls == []
+
+
 def test_route_still_mode_uses_the_cached_audio(tmp_path, monkeypatch):
     client, calls, _, _ = route_env(tmp_path, monkeypatch)
     (tmp_path / "cache" / "tts" / f"{KEY}.mp3").write_bytes(mp3(50))

@@ -47,16 +47,18 @@ class ClipSentence(BaseModel):
 
 
 class ClipRequest(BaseModel):
-    book_id: str = Field(max_length=80)
+    # the book the answer is about: checked when given, and part of the file name. A caller with no book leaves it out
+    book_id: str | None = Field(None, max_length=80)
     speaker: str = Field("", max_length=80)  # for the file name only
     sentences: list[ClipSentence] = Field(min_length=1, max_length=MAX_SENTENCES)
     # absent: join the lip-sync clips; present: base64 I420 STILL_SIDE x STILL_SIDE picture with the sentences' audio
     still: str | None = Field(None, max_length=(STILL_BYTES + 2) // 3 * 4 + 4)
 
 
-def _filename(book_id: str, speaker: str) -> str:
+def _filename(book_id: str | None, speaker: str) -> str:
     slug = lambda s: re.sub(r"[^A-Za-z0-9]+", "-", s).strip("-")[:40]  # noqa: E731
-    return f"talkback-{slug(book_id) or 'book'}-{slug(speaker) or 'answer'}.mp4"
+    who = slug(speaker) or "answer"
+    return f"talkback-{who}.mp4" if book_id is None else f"talkback-{slug(book_id) or 'book'}-{who}.mp4"
 
 
 def _read_all(paths) -> list[bytes]:
@@ -100,9 +102,10 @@ async def _in_slot(work):
 @router.post("/api/clip/answer", dependencies=[Depends(deps.require_access)])
 async def answer_clip(req: ClipRequest, request: Request):
     """One MP4 of a whole answer: its cached sentence clips joined in order, or (`still`) its audio over a still."""
-    if not deps._SAFE_NAME.match(req.book_id):
-        raise HTTPException(404, "Book not found")
-    users.guard_book(req.book_id)
+    if req.book_id is not None:  # the clips joined are the caller's own cached ones either way; a named book is checked
+        if not deps._SAFE_NAME.match(req.book_id):
+            raise HTTPException(404, "Book not found")
+        users.guard_book(req.book_id)
 
     if req.still is not None:
         try:
