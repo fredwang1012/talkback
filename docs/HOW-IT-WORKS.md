@@ -1320,7 +1320,7 @@ answers"). Answers, translation and face detection stay on `GEMINI_MODEL` (2.5 F
 | Public per-book / total / per-IP / answers | `PUBLIC_*_CAP_USD` | $1.5 / $10 / $2 per day / $2 per day | $1000 each |
 | Public grounded per day | `PUBLIC_GROUNDED_DAILY_CAP` | 50 | 50 |
 | Public face boxes per day | `FACE_DAILY_CALLS` | 100 | 100 |
-| Rate limits (per account/IP, per minute) | `deps.py`, `voiceface/deps.py` TokenBuckets | token 10, TTS misses 120, clone 5, answer 20, retrieve 30, uploads 6, describe 12, avatar renders 12, faces 10, face detect 12 | same |
+| Rate limits (per account/IP, per minute) | `deps.py`, `voiceface/deps.py` TokenBuckets | token 10, TTS misses 120, clone 5, answer 20, retrieve 30, uploads 6, describe 12, avatar renders 12, faces 10, face detect 12, read chunks 30 | same |
 
 - **Spend ledger**: `enrich/spend.py` keeps cumulative enrichment dollars in `data/usage/upload_spend.json`
  (`total_usd`, `by_provider`, `books`), totals in memory (caps act at once), flushed atomically off the event loop
