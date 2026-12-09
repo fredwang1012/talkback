@@ -6,8 +6,11 @@ import { prefetchEnd } from "./prefetch";
 import { nextChunk, type FlatChunk } from "./position";
 import { clipAheadFor, clipWindow, READ_CHAIN_WAIT_MS, READ_START_WAIT_MS, speechSeconds } from "./readLipSync";
 import { resumeTime, staleIndexes } from "./voiceSwitch";
+import { createSpeechEvents, wordAt, type Frames, type SpeechEvent, type WordTiming } from "../talk/wordEvents";
 
-export type WordTiming = { start: number; end: number; char_start: number; char_end: number };
+export type { WordTiming };
+/** What the engine reports while reading: `index` and `chunk` say which chunk; word offsets index the chunk's text. */
+export type ChunkEvent = SpeechEvent<{ index: number; chunk: FlatChunk }>;
 export type TtsResult = { audio_url: string; timestamps: WordTiming[] | null; voice?: string };
 
 /** The subset of HTMLAudioElement the engine uses, so tests can supply a fake. */
@@ -42,6 +45,7 @@ export type EngineDeps = {
   startWaitMs?: number;   // the first word after Play waits this long at most for its clip
   chainWaitMs?: number;   // between chunks (the next clip is normally prefetched)
   clipAhead?: number;     // clips opened ahead of the playing chunk (default: by speech length, readLipSync.clipAheadFor)
+  frames?: Frames;        // how word following is scheduled for onSpeech listeners (tests step it by hand)
 };
 
 type Loaded = { audio: AudioLike; timestamps: WordTiming[] | null; url: string; voice: string | undefined };
@@ -76,6 +80,8 @@ export class ReaderEngine {
   private current: Loaded | null = null;
   private entries = new Map<number, Entry>();
   private listeners = new Set<(s: Snapshot) => void>();
+  private speechListeners = new Set<(e: ChunkEvent) => void>();
+  private speech: ReturnType<typeof createSpeechEvents<{ index: number; chunk: FlatChunk }>> | null = null; // only while someone listens
   private clipSource: ClipSource | null = null;
   private gate: ClipGate | null = null;
 
@@ -92,6 +98,23 @@ export class ReaderEngine {
   on(fn: (s: Snapshot) => void): () => void {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
+  }
+
+  /**
+   * Follow what is read aloud: `start` when a chunk's voice begins, `word` for each word as it is spoken (English),
+   * `end` when the chunk is over (`completed` false: left by a seek, a stop or a voice change). Pause and resume are
+   * not events: the chunk stays open and the word stays where the voice is. Returns the function that stops listening.
+   */
+  onSpeech(fn: (e: ChunkEvent) => void): () => void {
+    this.speechListeners.add(fn);
+    if (!this.speech) {
+      this.speech = createSpeechEvents<{ index: number; chunk: FlatChunk }>((e) => this.speechListeners.forEach((l) => l(e)), this.deps.frames);
+      // a chunk already being read is picked up at its next start, never half-way with no `start` before its words
+    }
+    return () => {
+      this.speechListeners.delete(fn);
+      if (!this.speechListeners.size) { const s = this.speech; this.speech = null; s?.end(false); }
+    };
   }
 
   snapshot(): Snapshot {
@@ -234,6 +257,7 @@ export class ReaderEngine {
   // ---------- playback ----------
 
   private stopCurrent(leaveFace = true): void {
+    this.speech?.end(false); // the chunk was left before its end
     if (this.current) {
       this.current.audio.onended = null;
       this.current.audio.pause();
@@ -297,6 +321,7 @@ export class ReaderEngine {
       loaded.audio.onended = () => this.handleEnded(gen);
       await loaded.audio.play();
       if (gen !== this.gen) return;
+      this.speech?.start({ index: i, chunk: this.chunks[i] }, loaded.audio, loaded.timestamps);
       if (at > 0) this.joinLate(i, gen); // resumed mid-chunk (voice switch): the clip joins when it can
       this.set("playing");
       this.prefetchFrom(i);
@@ -311,6 +336,7 @@ export class ReaderEngine {
 
   private handleEnded(gen: number): void {
     if (gen !== this.gen) return;
+    this.speech?.end(true);
     const next = nextChunk(this.chunks, this.index, this.skipCaptions);
     if (next < 0) {
       this.wantPlay = false;
@@ -327,7 +353,12 @@ export class ReaderEngine {
     if (this.state === "playing" || this.chunks.length === 0) return;
     this.wantPlay = true;
     if (this.state === "paused" && this.current) {
-      void this.current.audio.play().then(() => { this.set("playing"); this.holdClips(this.index, this.clipAheadAt(this.index)); }, (e) => {
+      const cur = this.current;
+      void cur.audio.play().then(() => {
+        // a chunk that loaded while paused has not been announced yet (a resumed one is still open)
+        if (this.speech && !this.speech.open && this.current === cur) this.speech.start({ index: this.index, chunk: this.chunks[this.index] }, cur.audio, cur.timestamps);
+        this.set("playing"); this.holdClips(this.index, this.clipAheadAt(this.index));
+      }, (e) => {
         this.wantPlay = false;
         if (isAutoplayBlock(e)) this.set("paused", TAP_TO_PLAY);
         else this.set("error", e instanceof Error ? e.message : String(e));
@@ -436,13 +467,8 @@ export class ReaderEngine {
   activeWord(): { charStart: number; charEnd: number } | null {
     const cur = this.current;
     if (!cur?.timestamps || this.state !== "playing") return null;
-    const t = cur.audio.currentTime;
-    let hit: WordTiming | null = null;
-    for (const w of cur.timestamps) {
-      if (w.start <= t) hit = w;
-      else break;
-    }
-    return hit ? { charStart: hit.char_start, charEnd: hit.char_end } : null;
+    const hit = wordAt(cur.timestamps, cur.audio.currentTime);
+    return hit ? { charStart: hit.charStart, charEnd: hit.charEnd } : null;
   }
 
   dispose(): void {
@@ -453,5 +479,7 @@ export class ReaderEngine {
     for (const e of this.entries.values()) { e.promise.then((l) => l.audio.pause()).catch(() => {}); this.dropClip(e); }
     this.entries.clear();
     this.listeners.clear();
+    this.speechListeners.clear();
+    this.speech = null;
   }
 }
