@@ -40,3 +40,8 @@ def is_english(code: str | None) -> bool:
 def has_timestamps(code: str | None) -> bool:
     """Boson returns word timestamps for this language, so the normal (timestamped) path applies."""
     return is_english(code) or code in TIMESTAMP_LANGUAGES
+
+
+def is_cjk(code: str | None) -> bool:
+    """Written without spaces between words (Chinese, Japanese)."""
+    return code in ("zho", "cmn", "jpn")
