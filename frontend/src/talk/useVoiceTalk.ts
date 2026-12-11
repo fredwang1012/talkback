@@ -21,7 +21,7 @@ import { createReplayPlayer, createReplayStore, runPcm, runSentences, type Repla
 import { TalkClient, type MicLike, type PlayerLike } from "./TalkClient";
 import { TalkController, type Latency, type ReaderControl, type TalkCommands, type TalkState } from "./TalkController";
 import type { ToolRunner } from "./tools";
-import { answerModeHere } from "./answerMode";
+import { answerModeHere, saveAnswerMode, type AnswerMode } from "./answerMode";
 
 /** Gemini (via /api/answer) writes the answer and Boson TTS speaks it only when the server says so; else Realtime answers itself. */
 export const answersViaGemini = (health: Health | null): boolean => health?.answer_backend === "gemini";
@@ -40,6 +40,9 @@ export type TalkUi = {
   narrating?: boolean; // a narrator recap is being read aloud now: the narrator's face shows (lip-synced like answers)
   handsFree?: boolean; // #10: the mic stays open; speaking interrupts the character and silence ends the question
   setHandsFree?: (on: boolean) => void;
+  /** B1: how Realtime answers are voiced, and its switch. Both absent when Gemini answers (always expressive). */
+  answerMode?: AnswerMode;
+  setAnswerMode?: (mode: AnswerMode) => void;
   searching?: boolean; // B2: Boson's server-side web_search is running for the current answer ("Searching…" chip)
   logs: LogEntry[];
   pttDown: () => void;
@@ -175,6 +178,7 @@ export function useVoiceTalk({ conversationId, enabled, speakerId, voiceFor, hea
   const [narratingKey, setNarratingKey] = useState<string | null>(null);
   const [livePaused, setLivePaused] = useState(false);
   const [handsFree, setHandsFreeState] = useState(false);
+  const [realtimeAnswers, setRealtimeAnswers] = useState<AnswerMode>(answerModeHere); // B1: the user's pick, remembered
   const [searching, setSearching] = useState(false);
   const [roundSpeaker, setRoundSpeaker] = useState<string | null>(null);
   const roundIds = useRef<number[]>([]); // #79: the answer bubbles of the current question, in order
@@ -243,9 +247,10 @@ export function useVoiceTalk({ conversationId, enabled, speakerId, voiceFor, hea
       console.info("[talk] timing", e);
       setLogs((l) => [...l.slice(-299), { id: ++logSeq.current, dir: "info", type: `timing:${e.stage}`, at: Date.now(), raw: e }]);
     };
-    // B1: on the Realtime answer path Boson speaks the answer itself by default; `?answers=text` has the model write it
-    // and Higgs TTS speak each sentence with its emotion tag, lip-synced, like a Gemini answer (slower to start)
-    const answerMode = viaGemini ? "audio" : answerModeHere();
+    // B1: on the Realtime answer path Boson speaks the answer itself by default; "text" (the Expressive answers switch,
+    // or `?answers=text`) has the model write it and Higgs TTS speak each sentence with its emotion tag, lip-synced,
+    // like a Gemini answer (slower to start). A change of mode rebuilds the session (it is fixed when one opens).
+    const answerMode = viaGemini ? "audio" : realtimeAnswers;
     /** The tools declared to the session right now: the host's list, as of its latest render. */
     const toolsNow = () => latest.current.sessionTools();
     /** The voice, face, language and bubble of an answer are fixed when it starts, so a mid-answer speaker switch cannot change them. */
@@ -385,7 +390,7 @@ export function useVoiceTalk({ conversationId, enabled, speakerId, voiceFor, hea
     }, setReplayingId, (e) => setToast(e instanceof Error ? e.message : String(e)));
     return () => {
       replayer.current?.stop(); replayer.current = null; narration.current?.reset(); gate.reset(); sync?.leave(); talk?.dispose(); client.close(); controller.current = null; clientRef.current = null; setState("reading"); setSpeaking(false); setHandsFreeState(false); setSearching(false); };
-  }, [conversationId, enabled, viaGemini, sessionKey, hasTools, hasCommands]);
+  }, [conversationId, enabled, viaGemini, realtimeAnswers, sessionKey, hasTools, hasCommands]);
 
   useEffect(() => { controller.current?.setAutoResume(autoResume); }, [autoResume, enabled]);
   useEffect(() => { controller.current?.setTalkback(talkback); }, [talkback, enabled]);
@@ -407,6 +412,8 @@ export function useVoiceTalk({ conversationId, enabled, speakerId, voiceFor, hea
     roundSpeaker,
     setGroup: useCallback((ids: string[], names: (id: string) => string) => { nameOf.current = names; groupIds.current = ids; controller.current?.setGroup(ids); }, []),
     handsFree,
+    answerMode: viaGemini ? undefined : realtimeAnswers,
+    setAnswerMode: useMemo(() => viaGemini ? undefined : (mode: AnswerMode) => { saveAnswerMode(mode); setRealtimeAnswers(mode); }, [viaGemini]),
     searching,
     setHandsFree: useCallback((on: boolean) => {
       const c = controller.current;

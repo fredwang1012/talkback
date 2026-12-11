@@ -907,7 +907,7 @@ must stay short; capped at 8,000 chars).
   upload processing, translation, face detect/describe, equations) builds its client through `gemini.client()`.
   AI Studio's per-minute 429s (worded "check your plan and billing details") are retried through the shared pacer;
   a per-day quota is not (`retrying._ai_studio_per_minute`).
-- **Realtime path, text mode (opt-in, B1: `?answers=text` or localStorage `talkback:answers=text`)**: `/api/retrieve` (`text_answer: true`) returns `instructions`
+- **Realtime path, text mode (opt-in, B1: the **Expressive answers** switch in the Talkback view, remembered in localStorage `talkback:answers`; `?answers=text` / `?answers=audio` in the URL wins on page load)**: `/api/retrieve` (`text_answer: true`) returns `instructions`
   (persona + rules + story so far + passages + the chat so far + the spoken-output and `[feeling]` marker rule, the
   same `ANSWER_SUFFIX` Gemini gets) -> `TalkClient.respond` sends `response.create {instructions, input: [the
   question], max_output_tokens: 600}` to a session opened with `output_modalities: ["text"]` -> the answer arrives as

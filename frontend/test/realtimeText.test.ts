@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import { TalkClient, type MicLike, type PlayerLike, type SocketLike } from "../src/talk/TalkClient";
 import type { SessionEvent } from "../src/talk/TalkController";
 import type { SentenceSpeaker } from "../src/talk/sentencePlayer";
-import { answerMode } from "../src/talk/answerMode";
+import { ANSWER_MODE_KEY, answerMode, answerModeHere, saveAnswerMode } from "../src/talk/answerMode";
 import { splitMarker, stripTags } from "../src/talk/emotionMarker";
 import { MAX_SENTENCE_CHARS, takeSentences } from "../src/talk/sentences";
 
@@ -132,6 +132,19 @@ describe("answer mode switch", () => {
     expect(answerMode("?x=1&answers=TEXT", null)).toBe("text");
     expect(answerMode("", "text")).toBe("text");
     expect(answerMode("?answers=audio", "text")).toBe("audio"); // the URL wins
+  });
+
+  it("the Expressive answers switch is remembered: saveAnswerMode writes what answerModeHere reads", () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } });
+    try {
+      expect(answerModeHere()).toBe("audio");
+      saveAnswerMode("text");
+      expect(store.get(ANSWER_MODE_KEY)).toBe("text");
+      expect(answerModeHere()).toBe("text");
+      saveAnswerMode("audio");
+      expect(answerModeHere()).toBe("audio");
+    } finally { vi.unstubAllGlobals(); }
   });
 });
 

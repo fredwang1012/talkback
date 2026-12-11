@@ -143,7 +143,8 @@ export interface TalkClientDeps {
    * declared. `setTools` changes them for the next turn. */
   tools?: readonly unknown[];
   /**
-   * B1: "text" (default): the model writes the answer (output_modalities ["text"]) and `createSpeaker`'s sentence
+   * B1: "text" (this class's default when the option is left out; the app always passes the user's choice from
+   * talk/answerMode.ts, where the default is "audio"): the model writes the answer (output_modalities ["text"]) and `createSpeaker`'s sentence
    * player voices it sentence by sentence with Higgs TTS (emotion tag, the speaker's voice, lip-sync), like a Gemini
    * answer. "audio": Boson speaks the answer itself through `createPlayer` (the old path). Without `createSpeaker`
    * the client is in audio mode whatever this says.
