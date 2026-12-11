@@ -50,6 +50,18 @@ def available() -> bool:
     return mode() is not None
 
 
+def thinking_off(model: str) -> dict:
+    """GenerateContentConfig keywords that switch hidden thinking off, for a model that has such a switch.
+
+    Gemini 2.5 takes thinking_budget=0. Gemini 3 and later are set with thinking_level, cannot switch thinking off and
+    may reject a budget, so nothing is sent and the model's own default applies ("minimal" on 3.5 Flash-Lite). An
+    empty result means the reply can hold hidden thoughts: leave room for them in max_output_tokens."""
+    if not model.rsplit("/", 1)[-1].lower().startswith("gemini-2.5"):
+        return {}
+    from google.genai import types
+    return {"thinking_config": types.ThinkingConfig(thinking_budget=0)}
+
+
 def client():
     """A google-genai client for the chosen endpoint (Vertex in the Gemini region, else AI Studio with the key)."""
     from google import genai

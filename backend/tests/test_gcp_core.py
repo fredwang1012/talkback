@@ -71,9 +71,9 @@ def chunk(text, meta=None):
     return SimpleNamespace(text=text, usage_metadata=meta)
 
 
-async def collect(chunks):
+async def collect(chunks, model=None):
     models = FakeLLMModels(chunks)
-    ans = GeminiAnswerer(client=SimpleNamespace(aio=SimpleNamespace(models=models)))
+    ans = GeminiAnswerer(client=SimpleNamespace(aio=SimpleNamespace(models=models)), model=model)
     return [s async for s in ans.stream_sentences("sys", "user")], models
 
 
@@ -82,10 +82,18 @@ async def test_sentences_across_chunks(tmp_data):
     out, models = await collect([chunk("Hello th"), chunk("ere. How"), chunk(" are you? Fine", meta)])
     assert out == ["Hello there.", "How are you?", "Fine"]
     assert models.config.max_output_tokens == 700
-    assert models.config.thinking_config.thinking_budget == 0
+    assert models.config.thinking_config is None   # Gemini 3 has no off switch and may reject a thinking budget
     assert models.config.system_instruction == "sys"
     line = usage_lines(tmp_data)[-1]
     assert line["kind"] == "llm" and line["prompt_tokens"] == 12 and line["output_tokens"] == 7
+
+
+async def test_only_gemini_2_5_is_sent_a_zero_thinking_budget():
+    from app import gemini
+    _, models = await collect([chunk("Hi.")], model="gemini-2.5-flash-lite")
+    assert models.config.thinking_config.thinking_budget == 0
+    assert gemini.thinking_off("publishers/google/models/gemini-2.5-flash-lite-001")
+    assert gemini.thinking_off("gemini-3.5-flash-lite") == {} and gemini.thinking_off("gemini-3.8-flash") == {}
 
 
 async def test_chinese_and_no_empty():

@@ -14,7 +14,8 @@ USAGE_FILE = ROOT / "data" / "cache" / "usage.jsonl"
 
 # $ per 1M tokens (input, output)
 GEMINI_PRICES = {
-    "gemini-2.5-flash": (0.30, 2.50),
+    "gemini-3.5-flash-lite": (0.30, 2.50),
+    "gemini-2.5-flash": (0.30, 2.50),  # shut down; older log lines carry this name
     "gemini-2.5-flash-lite": (0.10, 0.40),
 }
 GEMINI_EMBED_PRICES = {"gemini-embedding-001": 0.15}  # $ per 1M input tokens

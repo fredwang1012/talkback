@@ -7,21 +7,33 @@ from app.config import settings
 from app.enrich import llm
 
 
-def test_flash_and_flash_lite_have_their_own_vertex_prices():
-    assert llm.gemini_prices("gemini-2.5-flash") == (0.30, 2.50)
+def test_each_gemini_model_has_its_own_vertex_prices():
+    assert llm.gemini_prices("gemini-3.5-flash-lite") == (0.30, 2.50)
     assert llm.gemini_prices("gemini-2.5-flash-lite") == (0.10, 0.40)
     assert llm.gemini_prices("publishers/google/models/gemini-2.5-flash-lite-001") == (0.10, 0.40)
-    assert llm.gemini_prices("some-future-model") == (0.30, 2.50)   # unknown: priced as Flash, never as free
+    assert llm.gemini_prices("gemini-2.5-flash") == (0.30, 2.50)    # shut down: older usage is still priced
+    assert llm.gemini_prices("some-future-model") == (0.30, 2.50)   # unknown: priced as the default model, never as free
+
+
+def test_the_default_model_is_priced_in_both_tables():
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("usage_report", Path(__file__).resolve().parents[2] / "scripts" / "usage.py")
+    report = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(report)
+    default = type(settings).model_fields["gemini_model"].default
+    assert default in llm.GEMINI_PRICES and report.GEMINI_PRICES[default] == llm.GEMINI_PRICES[default]
+    assert llm.GEMINI_DEFAULT_PRICE == llm.GEMINI_PRICES[default]
 
 
 def test_price_usd_uses_the_model():
     lite = llm.price_usd("gemini", "fast", 1_000_000, 1_000_000, model="gemini-2.5-flash-lite")
-    flash = llm.price_usd("gemini", "fast", 1_000_000, 1_000_000, model="gemini-2.5-flash")
-    assert lite == pytest.approx(0.50) and flash == pytest.approx(2.80)
+    main = llm.price_usd("gemini", "fast", 1_000_000, 1_000_000, model="gemini-3.5-flash-lite")
+    assert lite == pytest.approx(0.50) and main == pytest.approx(2.80)
 
 
 def test_estimates_follow_the_configured_enrichment_model(monkeypatch):
-    monkeypatch.setattr(settings, "gemini_model", "gemini-2.5-flash")
+    monkeypatch.setattr(settings, "gemini_model", "gemini-3.5-flash-lite")
     monkeypatch.setattr(settings, "enrich_gemini_model", "gemini-2.5-flash-lite")
     assert llm.estimate_usd("gemini", "smart", 3.5e6, 1e6) == pytest.approx(0.50)
     monkeypatch.setattr(settings, "enrich_gemini_model", "")

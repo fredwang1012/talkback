@@ -389,6 +389,10 @@ def test_gemini_provider_json_and_usage():
     assert out.summary == "hi" and seen["model"] == settings.gemini_model
     assert seen["config"].response_mime_type == "application/json"
     assert llm.usd == pytest.approx((100 * 0.30 + 20 * 2.50) / 1e6)
+    # the default model (Gemini 3) has no thinking switch: no budget is sent and the cap leaves room for hidden thoughts
+    assert seen["config"].thinking_config is None and seen["config"].max_output_tokens > 8192
+    asyncio.run(GeminiProvider(client, model="gemini-2.5-flash-lite").complete("sys", "usr", {}, "fast", 2000, "low"))
+    assert seen["config"].thinking_config.thinking_budget == 0 and seen["config"].max_output_tokens == 2000
 
 
 # ---------- personas: written from earliest text only, separately from the cast call ----------

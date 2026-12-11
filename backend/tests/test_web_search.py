@@ -220,7 +220,7 @@ def chunk(text, uris=(), usage=None, entry=None):
 
 def run_answerer(models, **kw):
     from app.gcp import llm
-    a = llm.GeminiAnswerer(client=SimpleNamespace(aio=SimpleNamespace(models=models)), model="gemini-2.5-flash")
+    a = llm.GeminiAnswerer(client=SimpleNamespace(aio=SimpleNamespace(models=models)), model="gemini-3.5-flash-lite")
 
     async def go():
         return [s async for s in a.stream_sentences("sys", "q", **kw)]

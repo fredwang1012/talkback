@@ -66,7 +66,8 @@ ANSWER_DEADLINE_SECONDS = 120  # hard limit on one answer stream
 STARTED_GRACE_SECONDS = 60     # a started reservation or slot that outlives deadline + grace is leaked: charged in full
 MAX_OUTPUT_TOKENS = 700        # GeminiAnswerer max_output_tokens: the most one answer can cost in output
 MAX_JOBS_KEPT = 50
-GROUNDED_USD = 0.035           # one grounded prompt past Vertex's free daily tier ($35 / 1,000), on the answer budget
+GROUNDED_USD = 0.035           # one grounded answer past the free tier, on the answer budget (Gemini 3: $14 / 1,000
+                               # search queries, so this covers two queries; it was $35 / 1,000 prompts on 2.5)
 
 ID_PATTERN = r"^[A-Za-z0-9_.-]{1,80}$"
 

@@ -36,7 +36,9 @@ class Settings(BaseSettings):
     local_embed_uploads: bool = True
     # Who writes talk-mode answers. None = gemini with RETRIEVAL_BACKEND=vertex or a GEMINI_API_KEY, else realtime.
     answer_backend: Literal["gemini", "realtime"] | None = None
-    gemini_model: str = "gemini-2.5-flash"
+    # gemini-2.5-flash was shut down (Vertex AI 2026-10-20; the Gemini API 2026-12-01, which now routes it to
+    # gemini-3.5-flash-lite). 3.5 Flash-Lite is Google's named successor, at the same price.
+    gemini_model: str = "gemini-3.5-flash-lite"
     # book processing (cast, dialogue, recap notes, equations, series checks); empty = gemini_model. Flash-Lite runs on a
     # separate, less congested Vertex pool, so uploads are not throttled by Talk answers or busy shared capacity.
     enrich_gemini_model: str = ""

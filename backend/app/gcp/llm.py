@@ -53,7 +53,7 @@ class GeminiAnswerer:
         def config(thinking: bool, grounded: bool):
             return types.GenerateContentConfig(
                 system_instruction=system, max_output_tokens=700,
-                **({"thinking_config": types.ThinkingConfig(thinking_budget=0)} if thinking else {}),
+                **(gemini.thinking_off(self.model) if thinking else {}),
                 **({"tools": [types.Tool(google_search=types.GoogleSearch())]} if grounded else {}),
             )
 

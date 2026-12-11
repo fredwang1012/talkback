@@ -99,7 +99,7 @@ async def call_structured(model: str, system: str, user: str, schema_model: type
         usage["cached"] += 1
         return schema_model.model_validate_json(path.read_text(encoding="utf-8"))
 
-    if prov == "gemini":  # same prompts and schemas, Gemini 2.5 Flash; `model` only picks the tier
+    if prov == "gemini":  # same prompts and schemas, on Gemini; `model` only picks the tier
         tier = "fast" if "haiku" in model else "smart"
         async with _sem:
             result = await gemini().complete_json(system, user, schema_model, tier, max_tokens=max_tokens, effort=effort)

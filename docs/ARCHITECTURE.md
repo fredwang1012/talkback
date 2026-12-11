@@ -61,7 +61,7 @@ flowchart LR
   subgraph GCP["Google Cloud (author's deployment)"]
     IAP["IAP (Google sign-in)"]
     RUN["Cloud Run: talkback, talkback-public, budget-stop"]
-    VX["Vertex AI: gemini-2.5-flash, gemini-2.5-flash-lite,<br/>gemini-embedding-001, Vector Search 2.0,<br/>Grounding with Google Search"]
+    VX["Vertex AI: gemini-3.5-flash-lite, gemini-2.5-flash-lite,<br/>gemini-embedding-001, Vector Search 2.0,<br/>Grounding with Google Search"]
     GCS["Cloud Storage<br/>data bucket, public-service bucket"]
   end
 
@@ -372,7 +372,7 @@ The deployed service does not set it: IAP is the gate there.
 | `POST /api/realtime/token` | mints an ephemeral Realtime key with a 600 s TTL | Boson `/v1/realtime/client_secrets` |
 | `POST /api/tts` | read-mode chunk audio + word timestamps (cache first) | Boson `higgs-tts-3` |
 | `POST /api/retrieve` | Realtime path: spoiler-safe passages + persona instructions (k at most 4, 4,500 chars) | Gemini translate (non-English), Vertex embeddings + Vector Search |
-| `POST /api/answer` | Gemini path: NDJSON stream `sentence` / `sources` / `done` / `error` | translate, embeddings, Vector Search, `gemini-2.5-flash` (+ Google Search) or public API |
+| `POST /api/answer` | Gemini path: NDJSON stream `sentence` / `sources` / `done` / `error` | translate, embeddings, Vector Search, `gemini-3.5-flash-lite` (+ Google Search) or public API |
 | `POST /api/speak` | TTS of one answer or recap sentence (at most 400 chars), with an emotion tag and an optional language | Boson `higgs-tts-3` |
 | `POST /api/read/chunks` | any text (at most 50,000 chars, no book) cut into pieces to read, each with offsets into the text sent (counted in Unicode code points); the reader's own sentence and length rules, never across a blank line; pieces with nothing to say are left out | - |
 | `POST /api/read/audio` | TTS of one such piece (at most 400 chars) with word timings into the text sent (re-matched to each caller's own text, since different texts can share one cached clip), an optional language and speed; cache first | Boson `higgs-tts-3` |
@@ -571,7 +571,7 @@ sequenceDiagram
   participant RT as Boson Realtime WSS (higgs-realtime-1.5-preview, higgs-stt-3.1)
   participant API as FastAPI /api/answer
   participant RET as retrieval / VertexIndex
-  participant G as Vertex gemini-2.5-flash
+  participant G as Vertex gemini-3.5-flash-lite
   participant SP as sentencePlayer
   participant SPK as FastAPI /api/speak
   participant FS as faceSync + /api/avatar/stream
@@ -962,7 +962,7 @@ equation requests 60.
 | Backend | `/api/live-avatar`, `/api/live-avatar/sessions` | `GET /v1/avatars`; `POST /v1/avatar/sessions`, `GET` / `DELETE /v1/avatar/sessions/{id}` | `higgs-avatar` | live faces: list the presets, start a session with a LiveKit transport (never retried: it holds a paid slot), check and release it |
 | Browser | `LiveFace` (`talk/liveFace.ts`) | the LiveKit Cloud room at `LIVEKIT_URL` (`livekit-client`) | - | reply audio to the avatar (byte stream `lk.audio_stream`, 24 kHz PCM16), its video and audio tracks back, RPCs `lk.clear_buffer`, `lk.playback_started`, `lk.playback_finished` |
 | Browser | `TalkClient.open` | `wss://api.boson.ai/v1/realtime?model=higgs-realtime-1.5-preview` (fallback `higgs-realtime`; `?rt=` overrides) | `higgs-realtime-1.5-preview`, `higgs-stt-3.1` | speech in, transcripts, semantic_vad / server_vad turns, function tools, spoken answers (Realtime path) |
-| Backend | `/api/answer` -> `GeminiAnswerer.stream_sentences` | Vertex `generate_content_stream` | `GEMINI_MODEL` (default `gemini-2.5-flash`) | in-character spoken answer. Optional `GoogleSearch` grounding tool. Location `GEMINI_LOCATION` or `GCP_REGION` |
+| Backend | `/api/answer` -> `GeminiAnswerer.stream_sentences` | Vertex `generate_content_stream` | `GEMINI_MODEL` (default `gemini-3.5-flash-lite`) | in-character spoken answer. Optional `GoogleSearch` grounding tool. Location `GEMINI_LOCATION` or `GCP_REGION` |
 | Backend | `multilingual.translate` (from `/api/answer`, `/api/retrieve`) | Vertex `generate_content` | `GEMINI_MODEL` | non-English question to English for search (4 s limit) |
 | Backend | `face_detect.detect` (`/api/faces/detect`) | Vertex `generate_content` with an image part | `GEMINI_MODEL` | face bounding box for the crop |
 | Backend | `enrich.llm.GeminiProvider` (cast, segment, summaries, textbook notes, equations, detect, describe, series_early, series_link) | Vertex `generate_content`, JSON schema output | `ENRICH_GEMINI_MODEL` (deployed: `gemini-2.5-flash-lite`), else `GEMINI_MODEL` | book enrichment |
@@ -992,11 +992,11 @@ noted. The cap columns show the deployed values; the code defaults are the safe 
 | `CORS_ORIGINS` | `http://localhost:5173` | `http://localhost:5173` | default | |
 | `GCP_PROJECT` | empty | the author's project | the author's project | |
 | `GCP_REGION` | `us-central1` | `us-central1` | `us-central1` | embeddings and Vector Search always use this |
-| `GEMINI_LOCATION` | empty (so `GCP_REGION`) | unset (so us-central1) | unset | `global` is needed for Gemini 3 models on a new project |
+| `GEMINI_LOCATION` | empty (so `GCP_REGION`) | unset (so us-central1) | unset | `global` is needed for Gemini 3 models on a new project, and the default `GEMINI_MODEL` is one |
 | `GCP_BUCKET` | empty | unset (the bucket is a volume mount) | unset | not used by the request paths (the bucket is a volume mount) |
 | `RETRIEVAL_BACKEND` | `local` | `vertex` | default | Vertex index or BM25 + e5 |
 | `ANSWER_BACKEND` | None (vertex gives gemini, local gives realtime) | unset, so `gemini` | n/a | who writes Talk answers |
-| `GEMINI_MODEL` | `gemini-2.5-flash` | default | default | answers, translation, face box |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | default | default | answers, translation, face box |
 | `ENRICH_GEMINI_MODEL` | empty (so `GEMINI_MODEL`) | `gemini-2.5-flash-lite` | `gemini-2.5-flash-lite` | book processing |
 | `WEB_SEARCH` | true | default | default | grounding allowed |
 | `GROUNDED_DAILY_CAP` | 100 | 100000 | n/a | grounded answers per UTC day |

@@ -33,7 +33,7 @@ External services and models:
 | Boson voices | `POST /v1/audio/voices`, `DELETE /v1/audio/voices/{id}` | voice cloning |
 | Boson live avatar | `GET /v1/avatars`, `POST /v1/avatar/sessions`, `GET` / `DELETE /v1/avatar/sessions/{id}` (`higgs-avatar`) | live faces (9.5), only when LiveKit is set up |
 | LiveKit Cloud | a room at `LIVEKIT_URL`; the browser joins with `livekit-client` | carries the reply audio to the live face and its video and audio back |
-| Vertex Gemini | `GEMINI_MODEL` default `gemini-2.5-flash`; processing `ENRICH_GEMINI_MODEL` (deploy sets `gemini-2.5-flash-lite`) | answers, translation, upload enrichment, equations, face box, describe |
+| Vertex Gemini | `GEMINI_MODEL` default `gemini-3.5-flash-lite`; processing `ENRICH_GEMINI_MODEL` (deploy sets `gemini-2.5-flash-lite`) | answers, translation, upload enrichment, equations, face box, describe |
 | Vertex embeddings | `gemini-embedding-001`, 768 dims | Vector Search index and queries |
 | Vertex Vector Search 2.0 | REST `vectorsearch.googleapis.com/v1/.../dataObjects` | cloud retrieval (vector + text search) |
 | Google Search grounding | `types.Tool(google_search=GoogleSearch())` on Gemini | web search on some answers |
@@ -1071,8 +1071,8 @@ sends `<|emotion:X|>text` to Boson (`emotion.tts_input`), stripping any other Bo
 - **Display** (`reader/SourceLinks.tsx`): links under the reply (never spoken: the prompt forbids reading URLs) and the
   suggestions in `<iframe srcdoc sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer">`,
   fixed 64 px height, `<base target="_blank">`.
-- **Cost**: 1,500 free grounded prompts/day on 2.5 Flash, then $35 per 1,000 grounded prompts (NOTES; billed only when
-  sources come back).
+- **Cost**: on Gemini 3 models (the default `GEMINI_MODEL`), 5,000 free search queries a month shared across them,
+  then $14 per 1,000 queries; one answer can run more than one query. Billed only when sources come back.
 
 ---
 
@@ -1305,7 +1305,7 @@ message can quote book text). Used by the pacer, `GeminiEmbedder` (4 attempts, b
 ### 17.4 Flash-Lite for processing
 `ENRICH_GEMINI_MODEL` (empty = `GEMINI_MODEL`) is used by `GeminiProvider` for all upload processing. Both deploy
 scripts set `gemini-2.5-flash-lite` ("a separate, less congested Vertex pool, so uploads are not throttled by Talk
-answers"). Answers, translation and face detection stay on `GEMINI_MODEL` (2.5 Flash). The LLM interface has two tiers,
+answers"). Answers, translation and face detection stay on `GEMINI_MODEL` (3.5 Flash-Lite). The LLM interface has two tiers,
 "fast" and "smart", which both map to the same Gemini model; tiers only matter for Claude (Haiku/Sonnet).
 
 ---

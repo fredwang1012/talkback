@@ -139,7 +139,7 @@ def test_answers_with_web_search_go_through_ai_studio(monkeypatch, made):
     assert asyncio.run(go()) == ["It is a gas."]
     assert made.calls == [AI_STUDIO]
     model, config = made.models.configs[0]
-    assert model == "gemini-2.5-flash" and config.tools[0].google_search is not None   # grounding is offered there too
+    assert model == "gemini-3.5-flash-lite" and config.tools[0].google_search is not None   # grounding is offered there too
 
 
 def test_processing_translation_equations_and_face_detect_go_through_ai_studio(monkeypatch, made):
@@ -163,7 +163,7 @@ def test_processing_translation_equations_and_face_detect_go_through_ai_studio(m
     assert made.calls and all(c == AI_STUDIO for c in made.calls)
     assert len(made.calls) == 4   # enrichment, translation, search translation, face detect
     models = {m for m, _ in made.models.configs}
-    assert models <= {"gemini-2.5-flash", "gemini-2.5-flash-lite"}
+    assert models <= {"gemini-3.5-flash-lite", "gemini-2.5-flash-lite"}
 
 
 def test_without_any_gemini_nothing_builds_a_client(monkeypatch, made):
