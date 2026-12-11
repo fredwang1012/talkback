@@ -208,6 +208,14 @@ export default function TalkbackView({
               Hands-free (use headphones): {talk.handsFree ? "on" : "off"}
             </button>
           )}
+          {talk.setAnswerMode && (
+            <button className="spoiler-toggle" aria-pressed={talk.answerMode === "text"}
+                    disabled={talk.state !== "reading" && talk.state !== "talk-idle"}
+                    onClick={() => talk.setAnswerMode?.(talk.answerMode === "text" ? "audio" : "text")}
+                    title="On: answers carry emotion and the face lip-syncs each sentence, but start about 2 seconds later. Off: the fastest answers, in a plain voice. Can be changed between questions (turn hands-free off first).">
+              Expressive answers: {talk.answerMode === "text" ? "on" : "off"}
+            </button>
+          )}
         </div>
 
         <div className="tb-chat">
