@@ -82,7 +82,7 @@ async def _gemini(image: bytes, mime: str) -> str:
     client = gemini.client()
     config = types.GenerateContentConfig(
         max_output_tokens=1024, response_mime_type="application/json", response_json_schema=SCHEMA,
-        thinking_config=types.ThinkingConfig(thinking_budget=0),
+        **gemini.thinking_off(settings.gemini_model),
     )
 
     async def once():

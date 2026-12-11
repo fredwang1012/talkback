@@ -26,13 +26,16 @@ PRICES: dict[str, dict[str, tuple[float, float]]] = {
     "claude": {"fast": (0.10, 0.50), "smart": (2.00, 10.00)},
 }
 # Gemini on Vertex AI, standard (online) text prices per 1M tokens, the same below and above 200K input tokens
-# (cloud.google.com/vertex-ai/generative-ai/pricing, read 2026-10-24). Priced by the model that ran, whatever the tier.
-# Longest prefix wins ("gemini-2.5-flash-lite-001" is Flash-Lite); an unknown model is priced as 2.5 Flash.
+# (cloud.google.com/vertex-ai/generative-ai/pricing, read 2026-10-24; 3.5 Flash-Lite added 2026-12-11). The Gemini API
+# charges the same. 3.5 Flash-Lite is the global-endpoint price: a regional Vertex endpoint charges 10% more
+# (0.33, 2.75). Priced by the model that ran, whatever the tier.
+# Longest prefix wins ("gemini-2.5-flash-lite-001" is Flash-Lite); an unknown model is priced as 3.5 Flash-Lite.
 GEMINI_PRICES: dict[str, tuple[float, float]] = {
-    "gemini-2.5-flash": (0.30, 2.50),
+    "gemini-3.5-flash-lite": (0.30, 2.50),
+    "gemini-2.5-flash": (0.30, 2.50),   # shut down (config.py); kept so usage logged under this name is still priced
     "gemini-2.5-flash-lite": (0.10, 0.40),
 }
-GEMINI_DEFAULT_PRICE = GEMINI_PRICES["gemini-2.5-flash"]
+GEMINI_DEFAULT_PRICE = GEMINI_PRICES["gemini-3.5-flash-lite"]
 CHARS_PER_TOKEN = 3.5  # prose, measured roughly on the HP books (~3 to 4)
 
 
@@ -253,15 +256,16 @@ class GeminiProvider:
 
     async def _complete_once(self, model, system, user, schema, max_tokens, attempts) -> Raw:
         from google.genai import types
-        # Gemini 3 rejects thinking_budget; drop it and retry once when the model says so.
-        thinking = True
+        # Only Gemini 2.5 is sent thinking_budget=0 (gemini.thinking_off). If a model rejects it anyway, drop it and
+        # retry once.
+        thinking = bool(gemini.thinking_off(model))
 
         def config():
-            # Gemini 3 ignores thinking_budget and spends the output cap on hidden thoughts, so leave room for them.
+            # Gemini 3 cannot switch thinking off and spends the output cap on hidden thoughts, so leave room for them.
             return types.GenerateContentConfig(
                 system_instruction=system, max_output_tokens=max(max_tokens, 1024) + (0 if thinking else 8192),
                 response_mime_type="application/json", response_json_schema=schema,
-                **({"thinking_config": types.ThinkingConfig(thinking_budget=0)} if thinking else {}),
+                **(gemini.thinking_off(model) if thinking else {}),
             )
 
         async def once():

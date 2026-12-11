@@ -134,8 +134,10 @@ async def translate(text: str, language: str | None = None) -> str:
     if _client is None:
         _client = gemini.client()
     system = TRANSLATE_SYSTEM if language is None else translate_system(language)
-    config = types.GenerateContentConfig(system_instruction=system, temperature=0, max_output_tokens=200,
-                                         thinking_config=types.ThinkingConfig(thinking_budget=0))
+    off = gemini.thinking_off(settings.gemini_model)
+    # a model with no off switch (Gemini 3) may think a little: leave room for the hidden thoughts
+    config = types.GenerateContentConfig(system_instruction=system, temperature=0,
+                                         max_output_tokens=200 if off else 2048, **off)
 
     async def once():
         nonlocal config

@@ -28,7 +28,7 @@ with its roles, bucket `gs://frederick-talkback-data`.
    - builds `us-central1-docker.pkg.dev/frederick-talkback/talkback/api:<git short sha>` with Cloud Build;
    - deploys service `talkback` with `RETRIEVAL_BACKEND=vertex`, the secret as `BOSON_API_KEY`, the env vars
      `UPLOAD_LLM=gemini`, `ENRICH_GEMINI_MODEL=gemini-2.5-flash-lite` (book processing; answers stay on
-     `gemini-2.5-flash`), `UPLOAD_ENRICH=true`, `UPLOAD_CONFIRM=false`, `UPLOAD_BOOK_CAP_USD` and `UPLOAD_TOTAL_CAP_USD`
+     `gemini-3.5-flash-lite`), `UPLOAD_ENRICH=true`, `UPLOAD_CONFIRM=false`, `UPLOAD_BOOK_CAP_USD` and `UPLOAD_TOTAL_CAP_USD`
     (default 1000 in the script; export lower values, e.g. 4 and 15 as in the
      code, to restore them), `GROUNDED_DAILY_CAP` (default 100000 in the script, 100 in code), `USAGE_LOG_FILE=false`
     (usage lines go to Cloud Logging only; appending to `usage.jsonl` on the gcsfuse mount rewrites the whole object
