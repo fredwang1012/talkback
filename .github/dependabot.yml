@@ -1,0 +1,26 @@
+# Weekly Dependabot pull requests. Minor and patch bumps come grouped in one PR
+# per ecosystem and merge on their own once CI passes (dependabot-auto-merge.yml).
+# Major bumps arrive as separate PRs and wait for a manual review.
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: /backend
+    schedule:
+      interval: weekly
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
