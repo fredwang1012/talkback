@@ -12,22 +12,22 @@
     "typecheck": "tsc -b --noEmit"
   },
   "dependencies": {
-    "katex": "^0.16.47",
-    "livekit-client": "2.22.4",
+    "katex": "^0.19.1",
+    "livekit-client": "2.26.3",
     "react": "^19.2.8",
     "react-dom": "^19.2.8"
   },
   "devDependencies": {
-    "@tailwindcss/vite": "^4.3.3",
+    "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^24.13.3",
-    "@types/react": "^19.2.18",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.2.7",
-    "@vitejs/plugin-react": "^6.1.1",
+    "@vitejs/plugin-react": "^6.3.1",
     "jsdom": "^30.1.2",
-    "oxlint": "^1.81.0",
+    "oxlint": "^1.97.0",
     "tailwindcss": "^4.3.3",
     "typescript": "~6.0.2",
-    "vite": "^8.3.0",
-    "vitest": "^5.0.4"
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
   }
 }
