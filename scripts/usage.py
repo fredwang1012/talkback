@@ -15,8 +15,9 @@ USAGE_FILE = ROOT / "data" / "cache" / "usage.jsonl"
 # $ per 1M tokens (input, output)
 GEMINI_PRICES = {
     "gemini-3.5-flash-lite": (0.30, 2.50),
+    "gemini-3.1-flash-lite": (0.25, 1.50),
     "gemini-2.5-flash": (0.30, 2.50),  # shut down; older log lines carry this name
-    "gemini-2.5-flash-lite": (0.10, 0.40),
+    "gemini-2.5-flash-lite": (0.10, 0.40),  # retired on Vertex AI; older log lines carry this name
 }
 GEMINI_EMBED_PRICES = {"gemini-embedding-001": 0.15}  # $ per 1M input tokens
 CHARS_PER_TOKEN = 4  # the embedder logs characters, so tokens are estimated

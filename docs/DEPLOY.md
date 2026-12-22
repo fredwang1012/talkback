@@ -27,8 +27,8 @@ with its roles, bucket `gs://frederick-talkback-data`.
      `gcloud storage cp data/portraits/<file> gs://frederick-talkback-data/portraits/`;
    - builds `us-central1-docker.pkg.dev/frederick-talkback/talkback/api:<git short sha>` with Cloud Build;
    - deploys service `talkback` with `RETRIEVAL_BACKEND=vertex`, the secret as `BOSON_API_KEY`, the env vars
-     `UPLOAD_LLM=gemini`, `ENRICH_GEMINI_MODEL=gemini-2.5-flash-lite` (book processing; answers stay on
-     `gemini-3.5-flash-lite`), `UPLOAD_ENRICH=true`, `UPLOAD_CONFIRM=false`, `UPLOAD_BOOK_CAP_USD` and `UPLOAD_TOTAL_CAP_USD`
+     `UPLOAD_LLM=gemini`, `ENRICH_GEMINI_MODEL` (empty unless you export it: book processing then runs on `GEMINI_MODEL`,
+     `gemini-3.5-flash-lite`, like answers; Vertex AI retired the old `gemini-2.5-flash-lite` on 2026-10-20), `UPLOAD_ENRICH=true`, `UPLOAD_CONFIRM=false`, `UPLOAD_BOOK_CAP_USD` and `UPLOAD_TOTAL_CAP_USD`
     (default 1000 in the script; export lower values, e.g. 4 and 15 as in the
      code, to restore them), `GROUNDED_DAILY_CAP` (default 100000 in the script, 100 in code), `USAGE_LOG_FILE=false`
     (usage lines go to Cloud Logging only; appending to `usage.jsonl` on the gcsfuse mount rewrites the whole object
@@ -159,7 +159,7 @@ GCP project. With `PUBLIC_API=true` the container (entry point `app.asgi:app`) s
 calls `POST /api/public/translate` (a non-English question, translated for search), `/api/public/detect` (novel or
 textbook), `/api/public/describe` (title and author for the Add book form) and `/api/public/faces/detect` (face box for
 the crop), and textbook equation readings: `POST /api/public/equations` (a ticket: estimate first) then
-`POST /api/public/equations/{ticket}` (at most 24 cropped PNGs per request). Every other path is 404: no frontend, no media, no portraits, no book data. It uses Gemini only (`UPLOAD_LLM=gemini`, book processing on `ENRICH_GEMINI_MODEL=gemini-2.5-flash-lite`), holds results in
+`POST /api/public/equations/{ticket}` (at most 24 cropped PNGs per request). Every other path is 404: no frontend, no media, no portraits, no book data. It uses Gemini only (`UPLOAD_LLM=gemini`, book processing on `GEMINI_MODEL` unless `ENRICH_GEMINI_MODEL` is exported), holds results in
 memory for 30 minutes, never logs request bodies (they may contain book text), and never decides what a reader may see:
 the local app sends already spoiler-filtered passages.
 

@@ -9,6 +9,7 @@ from app.enrich import llm
 
 def test_each_gemini_model_has_its_own_vertex_prices():
     assert llm.gemini_prices("gemini-3.5-flash-lite") == (0.30, 2.50)
+    assert llm.gemini_prices("gemini-3.1-flash-lite") == (0.25, 1.50)   # a cheaper ENRICH_GEMINI_MODEL / TRANSLATE_MODEL
     assert llm.gemini_prices("gemini-2.5-flash-lite") == (0.10, 0.40)
     assert llm.gemini_prices("publishers/google/models/gemini-2.5-flash-lite-001") == (0.10, 0.40)
     assert llm.gemini_prices("gemini-2.5-flash") == (0.30, 2.50)    # shut down: older usage is still priced
@@ -22,7 +23,7 @@ def test_the_default_model_is_priced_in_both_tables():
     report = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(report)
     default = type(settings).model_fields["gemini_model"].default
-    assert default in llm.GEMINI_PRICES and report.GEMINI_PRICES[default] == llm.GEMINI_PRICES[default]
+    assert default in llm.GEMINI_PRICES and report.GEMINI_PRICES == llm.GEMINI_PRICES
     assert llm.GEMINI_DEFAULT_PRICE == llm.GEMINI_PRICES[default]
 
 

@@ -33,7 +33,7 @@ External services and models:
 | Boson voices | `POST /v1/audio/voices`, `DELETE /v1/audio/voices/{id}` | voice cloning |
 | Boson live avatar | `GET /v1/avatars`, `POST /v1/avatar/sessions`, `GET` / `DELETE /v1/avatar/sessions/{id}` (`higgs-avatar`) | live faces (9.5), only when LiveKit is set up |
 | LiveKit Cloud | a room at `LIVEKIT_URL`; the browser joins with `livekit-client` | carries the reply audio to the live face and its video and audio back |
-| Vertex Gemini | `GEMINI_MODEL` default `gemini-3.5-flash-lite`; processing `ENRICH_GEMINI_MODEL` (deploy sets `gemini-2.5-flash-lite`) | answers, translation, upload enrichment, equations, face box, describe |
+| Vertex Gemini | `GEMINI_MODEL` default `gemini-3.5-flash-lite`; processing `ENRICH_GEMINI_MODEL` (empty, so `GEMINI_MODEL`, on the deploy too) | answers, translation, upload enrichment, equations, face box, describe |
 | Vertex embeddings | `gemini-embedding-001`, 768 dims | Vector Search index and queries |
 | Vertex Vector Search 2.0 | REST `vectorsearch.googleapis.com/v1/.../dataObjects` | cloud retrieval (vector + text search) |
 | Google Search grounding | `types.Tool(google_search=GoogleSearch())` on Gemini | web search on some answers |
@@ -495,7 +495,7 @@ sentences of a paragraph and then their translation. A mode change keeps the rea
 
 - **Translation** (`app/translate.py`, `POST /api/translate`): a paragraph is sent as the list of its chunks' texts and
   comes back as one translated piece per chunk (a misaligned answer is redone piece by piece; a blank piece keeps the
-  English). The prompt keeps names as the book spells them. Gemini `TRANSLATE_MODEL` (Flash-Lite) on the interactive
+  English). The prompt keeps names as the book spells them. Gemini `TRANSLATE_MODEL` (empty = the book processing model) on the interactive
   lane of the shared pacer; on a clone without GCP, `POST /api/public/translate-passage` (small-call caps). Cached in
   `data/cache/translations/<book>/<lang>/p<idx>.json` (under `data/users/<ns>/` with PER_USER), keyed by a hash of the
   chunk texts. The reader asks only for the paragraphs of slots inside the TTS prefetch window
@@ -1302,10 +1302,14 @@ ResourceExhausted, …). Never retried: 401/402/403, auth errors, and messages c
 message can quote book text). Used by the pacer, `GeminiEmbedder` (4 attempts, base 1 s), Vector Search `_send` (429,
 5xx and network errors, 3 retries).
 
-### 17.4 Flash-Lite for processing
+### 17.4 A separate model for processing
 `ENRICH_GEMINI_MODEL` (empty = `GEMINI_MODEL`) is used by `GeminiProvider` for all upload processing. Both deploy
-scripts set `gemini-2.5-flash-lite` ("a separate, less congested Vertex pool, so uploads are not throttled by Talk
-answers"). Answers, translation and face detection stay on `GEMINI_MODEL` (3.5 Flash-Lite). The LLM interface has two tiers,
+scripts used to set `gemini-2.5-flash-lite` ("a separate, less congested Vertex pool, so uploads are not throttled by
+Talk answers"). Vertex AI retired that model on 2026-10-20 (calls return 404), so the scripts now leave the variable
+empty unless it is exported, and book processing, translation (`TRANSLATE_MODEL`, empty = the processing model),
+answers and face detection all run on `GEMINI_MODEL` (3.5 Flash-Lite); the shared pacer still puts answers and
+translations ahead of processing. `gemini-3.1-flash-lite` is a cheaper separate model ($0.25 / $1.50 per 1M tokens
+against $0.30 / $2.50; retires 2027-05-07 or later). The LLM interface has two tiers,
 "fast" and "smart", which both map to the same Gemini model; tiers only matter for Claude (Haiku/Sonnet).
 
 ---
@@ -1452,7 +1456,7 @@ translation/detect/describe/face -> local heuristics or nothing. "Busy" (429) wa
   overwrites live data, never deletes), `gcloud builds submit`, then `gcloud run deploy talkback` with:
   `RETRIEVAL_BACKEND=vertex, TRUST_PROXY=true, GCP_PROJECT, GCP_REGION=us-central1, UPLOAD_LLM=gemini,
   UPLOAD_ENRICH=true, UPLOAD_CONFIRM=false, UPLOAD_BOOK_CAP_USD/UPLOAD_TOTAL_CAP_USD=1000 (overridable),
-  GROUNDED_DAILY_CAP=100000, ENRICH_GEMINI_MODEL=gemini-2.5-flash-lite, USAGE_LOG_FILE=false, PER_USER=true,
+  GROUNDED_DAILY_CAP=100000, ENRICH_GEMINI_MODEL (empty unless exported), USAGE_LOG_FILE=false, PER_USER=true,
   IAP_AUDIENCE, OWNER_EMAILS, OWNER_ONLY_BOOKS=hp*`, secret `BOSON_API_KEY`, the bucket mounted at `/app/data` (GCS
   FUSE), gen2, min 0 / max 1 instance, no CPU throttling (background jobs keep running), 1 GiB, 1 CPU, 300 s timeout,
   IAP on.

@@ -39,12 +39,14 @@ class Settings(BaseSettings):
     # gemini-2.5-flash was shut down (Vertex AI 2026-10-20; the Gemini API 2026-12-01, which now routes it to
     # gemini-3.5-flash-lite). 3.5 Flash-Lite is Google's named successor, at the same price.
     gemini_model: str = "gemini-3.5-flash-lite"
-    # book processing (cast, dialogue, recap notes, equations, series checks); empty = gemini_model. Flash-Lite runs on a
-    # separate, less congested Vertex pool, so uploads are not throttled by Talk answers or busy shared capacity.
+    # book processing (cast, dialogue, recap notes, equations, series checks); empty = gemini_model. Another model has
+    # its own Vertex quota, so uploads are not throttled by Talk answers: gemini-3.1-flash-lite is cheaper (retires
+    # 2027-05-07 or later). gemini-2.5-flash-lite was the deploy's choice until Vertex AI retired it (2026-10-20).
     enrich_gemini_model: str = ""
     enrich_fallback_on_429: bool = False   # send rate-limited processing calls to GEMINI_MODEL (pricier, faster when busy)
     # bilingual reading (app/translate.py): paragraph translations, on the interactive lane. Empty = the enrichment model.
-    translate_model: str = "gemini-2.5-flash-lite"
+    # Was gemini-2.5-flash-lite until Vertex AI retired it (2026-10-20).
+    translate_model: str = ""
     # Web search (Grounding with Google Search) on Gemini answers: textbooks and novels with spoilers on only (websearch.py).
     web_search: bool = True
     grounded_daily_cap: int = 100        # grounded answers per UTC day on this app, persisted (data/usage)

@@ -26,14 +26,15 @@ PRICES: dict[str, dict[str, tuple[float, float]]] = {
     "claude": {"fast": (0.10, 0.50), "smart": (2.00, 10.00)},
 }
 # Gemini on Vertex AI, standard (online) text prices per 1M tokens, the same below and above 200K input tokens
-# (cloud.google.com/vertex-ai/generative-ai/pricing, read 2026-10-24; 3.5 Flash-Lite added 2026-12-11). The Gemini API
-# charges the same. 3.5 Flash-Lite is the global-endpoint price: a regional Vertex endpoint charges 10% more
-# (0.33, 2.75). Priced by the model that ran, whatever the tier.
+# (cloud.google.com/vertex-ai/generative-ai/pricing, read 2026-10-24; 3.5 Flash-Lite added 2026-12-11, 3.1 Flash-Lite
+# 2026-12-22). The Gemini API charges the same. The Gemini 3 rows are global-endpoint prices: a regional Vertex
+# endpoint charges 10% more (3.5 Flash-Lite: 0.33, 2.75). Priced by the model that ran, whatever the tier.
 # Longest prefix wins ("gemini-2.5-flash-lite-001" is Flash-Lite); an unknown model is priced as 3.5 Flash-Lite.
 GEMINI_PRICES: dict[str, tuple[float, float]] = {
     "gemini-3.5-flash-lite": (0.30, 2.50),
+    "gemini-3.1-flash-lite": (0.25, 1.50),   # a cheaper ENRICH_GEMINI_MODEL / TRANSLATE_MODEL (retires 2027-05-07 or later)
     "gemini-2.5-flash": (0.30, 2.50),   # shut down (config.py); kept so usage logged under this name is still priced
-    "gemini-2.5-flash-lite": (0.10, 0.40),
+    "gemini-2.5-flash-lite": (0.10, 0.40),   # retired on Vertex AI 2026-10-20; kept for the same reason
 }
 GEMINI_DEFAULT_PRICE = GEMINI_PRICES["gemini-3.5-flash-lite"]
 CHARS_PER_TOKEN = 3.5  # prose, measured roughly on the HP books (~3 to 4)

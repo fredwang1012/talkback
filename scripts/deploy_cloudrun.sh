@@ -83,12 +83,15 @@ gcloud storage rsync --recursive --exclude='^u-.*' --exclude='.*cast_settings[.]
 gcloud builds submit --project "${PROJECT}" --tag "${IMAGE}" .
 
 # 4. Deploy.
+# ENRICH_GEMINI_MODEL is empty unless exported, so book processing runs on GEMINI_MODEL (gemini-3.5-flash-lite). Vertex AI
+# retired the old default (2.5 Flash-Lite) on 2026-10-20: a call to it returns 404. Export
+# ENRICH_GEMINI_MODEL=gemini-3.1-flash-lite for a cheaper model on its own Vertex quota (retires 2027-05-07 or later).
 gcloud run deploy "${SERVICE}" \
   --project "${PROJECT}" \
   --region "${REGION}" \
   --image "${IMAGE}" \
   --service-account "${SA}" \
-  --set-env-vars "RETRIEVAL_BACKEND=vertex,TRUST_PROXY=true,GCP_PROJECT=${PROJECT},GCP_REGION=${REGION},CORS_ORIGINS=http://localhost:5173,UPLOAD_LLM=gemini,UPLOAD_ENRICH=true,UPLOAD_CONFIRM=false,UPLOAD_BOOK_CAP_USD=${UPLOAD_BOOK_CAP_USD:-1000},UPLOAD_TOTAL_CAP_USD=${UPLOAD_TOTAL_CAP_USD:-1000},GROUNDED_DAILY_CAP=${GROUNDED_DAILY_CAP:-100000},ENRICH_GEMINI_MODEL=${ENRICH_GEMINI_MODEL:-gemini-2.5-flash-lite},ENRICH_FALLBACK_ON_429=${ENRICH_FALLBACK_ON_429:-true},GEMINI_LOCATION=${GEMINI_LOCATION:-global},USAGE_LOG_FILE=false,PER_USER=true,IAP_AUDIENCE=${IAP_AUDIENCE},OWNER_EMAILS=${OWNER_EMAILS},OWNER_ONLY_BOOKS=hp*" \
+  --set-env-vars "RETRIEVAL_BACKEND=vertex,TRUST_PROXY=true,GCP_PROJECT=${PROJECT},GCP_REGION=${REGION},CORS_ORIGINS=http://localhost:5173,UPLOAD_LLM=gemini,UPLOAD_ENRICH=true,UPLOAD_CONFIRM=false,UPLOAD_BOOK_CAP_USD=${UPLOAD_BOOK_CAP_USD:-1000},UPLOAD_TOTAL_CAP_USD=${UPLOAD_TOTAL_CAP_USD:-1000},GROUNDED_DAILY_CAP=${GROUNDED_DAILY_CAP:-100000},ENRICH_GEMINI_MODEL=${ENRICH_GEMINI_MODEL:-},ENRICH_FALLBACK_ON_429=${ENRICH_FALLBACK_ON_429:-true},GEMINI_LOCATION=${GEMINI_LOCATION:-global},USAGE_LOG_FILE=false,PER_USER=true,IAP_AUDIENCE=${IAP_AUDIENCE},OWNER_EMAILS=${OWNER_EMAILS},OWNER_ONLY_BOOKS=hp*" \
   --set-secrets "BOSON_API_KEY=boson-api-key:latest" \
   --execution-environment gen2 \
   --add-volume "name=data,type=cloud-storage,bucket=${BUCKET}" \
