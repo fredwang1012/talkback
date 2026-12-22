@@ -61,7 +61,7 @@ flowchart LR
   subgraph GCP["Google Cloud (author's deployment)"]
     IAP["IAP (Google sign-in)"]
     RUN["Cloud Run: talkback, talkback-public, budget-stop"]
-    VX["Vertex AI: gemini-3.5-flash-lite, gemini-2.5-flash-lite,<br/>gemini-embedding-001, Vector Search 2.0,<br/>Grounding with Google Search"]
+    VX["Vertex AI: gemini-3.5-flash-lite,<br/>gemini-embedding-001, Vector Search 2.0,<br/>Grounding with Google Search"]
     GCS["Cloud Storage<br/>data bucket, public-service bucket"]
   end
 
@@ -103,7 +103,7 @@ flowchart TB
 
   subgraph CR1["Cloud Run service: talkback"]
     C1["Container api:GIT_SHA<br/>uvicorn app.asgi:app<br/>gen2, 1 vCPU, 1Gi, no CPU throttling<br/>min 0 / max 1 instance, timeout 300 s<br/>own service account"]
-    ENV1["Env: RETRIEVAL_BACKEND=vertex, PER_USER=true,<br/>IAP_AUDIENCE, OWNER_EMAILS, OWNER_ONLY_BOOKS=hp*,<br/>UPLOAD_LLM=gemini, ENRICH_GEMINI_MODEL=gemini-2.5-flash-lite,<br/>USAGE_LOG_FILE=false, TRUST_PROXY=true,<br/>upload caps and GROUNDED_DAILY_CAP lifted for the hackathon"]
+    ENV1["Env: RETRIEVAL_BACKEND=vertex, PER_USER=true,<br/>IAP_AUDIENCE, OWNER_EMAILS, OWNER_ONLY_BOOKS=hp*,<br/>UPLOAD_LLM=gemini, ENRICH_GEMINI_MODEL empty (GEMINI_MODEL),<br/>USAGE_LOG_FILE=false, TRUST_PROXY=true,<br/>upload caps and GROUNDED_DAILY_CAP lifted for the hackathon"]
   end
 
   subgraph CR2["Cloud Run service: talkback-public"]
@@ -965,7 +965,7 @@ equation requests 60.
 | Backend | `/api/answer` -> `GeminiAnswerer.stream_sentences` | Vertex `generate_content_stream` | `GEMINI_MODEL` (default `gemini-3.5-flash-lite`) | in-character spoken answer. Optional `GoogleSearch` grounding tool. Location `GEMINI_LOCATION` or `GCP_REGION` |
 | Backend | `multilingual.translate` (from `/api/answer`, `/api/retrieve`) | Vertex `generate_content` | `GEMINI_MODEL` | non-English question to English for search (4 s limit) |
 | Backend | `face_detect.detect` (`/api/faces/detect`) | Vertex `generate_content` with an image part | `GEMINI_MODEL` | face bounding box for the crop |
-| Backend | `enrich.llm.GeminiProvider` (cast, segment, summaries, textbook notes, equations, detect, describe, series_early, series_link) | Vertex `generate_content`, JSON schema output | `ENRICH_GEMINI_MODEL` (deployed: `gemini-2.5-flash-lite`), else `GEMINI_MODEL` | book enrichment |
+| Backend | `enrich.llm.GeminiProvider` (cast, segment, summaries, textbook notes, equations, detect, describe, series_early, series_link) | Vertex `generate_content`, JSON schema output | `ENRICH_GEMINI_MODEL`, else `GEMINI_MODEL` (deployed: empty, so `gemini-3.5-flash-lite`) | book enrichment |
 | Backend | `gcp/embed.GeminiEmbedder` (indexing, `VertexIndex.asearch`) | Vertex `embed_content` | `gemini-embedding-001`, 768 dims, `RETRIEVAL_DOCUMENT` / `RETRIEVAL_QUERY` | chunk and question embeddings (region `GCP_REGION`) |
 | Backend | `gcp/vectorstore.VectorStore` | `vectorsearch.googleapis.com/v1/.../collections/chunks/dataObjects:batchCreate`, `:search`, `DELETE dataObjects/{id}` | Vector Search 2.0 | upsert, vector + text search (RRF), delete |
 | Backend | `users.verify_email` | `https://www.gstatic.com/iap/verify/public_key` | - | IAP JWT signing keys |
@@ -997,7 +997,8 @@ noted. The cap columns show the deployed values; the code defaults are the safe 
 | `RETRIEVAL_BACKEND` | `local` | `vertex` | default | Vertex index or BM25 + e5 |
 | `ANSWER_BACKEND` | None (vertex gives gemini, local gives realtime) | unset, so `gemini` | n/a | who writes Talk answers |
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` | default | default | answers, translation, face box |
-| `ENRICH_GEMINI_MODEL` | empty (so `GEMINI_MODEL`) | `gemini-2.5-flash-lite` | `gemini-2.5-flash-lite` | book processing |
+| `ENRICH_GEMINI_MODEL` | empty (so `GEMINI_MODEL`) | empty unless exported | empty unless exported | book processing |
+| `TRANSLATE_MODEL` | empty (so the book processing model) | default | default | bilingual reading |
 | `WEB_SEARCH` | true | default | default | grounding allowed |
 | `GROUNDED_DAILY_CAP` | 100 | 100000 | n/a | grounded answers per UTC day |
 | `PUBLIC_GROUNDED_DAILY_CAP` | 50 | n/a | default 50 | |

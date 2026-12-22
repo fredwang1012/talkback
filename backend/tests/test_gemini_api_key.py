@@ -163,7 +163,7 @@ def test_processing_translation_equations_and_face_detect_go_through_ai_studio(m
     assert made.calls and all(c == AI_STUDIO for c in made.calls)
     assert len(made.calls) == 4   # enrichment, translation, search translation, face detect
     models = {m for m, _ in made.models.configs}
-    assert models <= {"gemini-3.5-flash-lite", "gemini-2.5-flash-lite"}
+    assert models == {"gemini-3.5-flash-lite"}   # every default is the one model, translation included
 
 
 def test_without_any_gemini_nothing_builds_a_client(monkeypatch, made):

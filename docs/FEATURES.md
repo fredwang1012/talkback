@@ -163,7 +163,7 @@ Tests: the backend runs about 1,590 tests in 98 files (pytest, every provider fa
 | S2 | Recap in chat, read aloud | Posted as a narrator message and read aloud with lip-sync. Not sent to the model | Higgs TTS + Avatar | works | [fe/reader/readAloud.ts, RecapPanel.tsx] |
 | S3 | Stop / resume mid-sentence | Stop pauses and keeps the place. Resume continues mid-sentence. Long recaps no longer time out | — | works | [sentencePlayer.ts pause] |
 | S4 | Earlier-book summaries | End on a full sentence, with a "More" button | — | works | [recap.py] |
-| S5 | Novel "story so far" notes (uploads) | Parallel per-chapter checkpoint notes, each written only from text up to its checkpoint. Failed notes get a second pass | Gemini (Flash-Lite on live) | works | [be/enrich/summaries.py] |
+| S5 | Novel "story so far" notes (uploads) | Parallel per-chapter checkpoint notes, each written only from text up to its checkpoint. Failed notes get a second pass | Gemini | works | [be/enrich/summaries.py] |
 | S6 | Series recap | Closing summaries of earlier volumes in the same series (built-in with built-in, uploads with the same owner's uploads) | — | works | [books.earlier_in_series] |
 | S7 | Textbook study-guide notes | One note per chapter and per numbered subsection (3-6 sentences, formulas in words). Recap "This chapter" or any section, from anywhere in the book | Gemini fast tier | works | [be/enrich/textbook.py, scripts/summarize_textbook.py] |
 | S8 | Offline summaries (built-in books) | Rolling incremental notes for the built-in books | Claude Sonnet (then) / Gemini | works | [preprocess/summaries.py] |
@@ -223,7 +223,7 @@ Tests: the backend runs about 1,590 tests in 98 files (pytest, every provider fa
 | P16 | Resilience / retries | One transient-error policy (network, 429, 5xx; never 401/402/403 or quota) with jittered backoff. Windows PermissionError retry | — | works | [be/retrying.py, books.retry_permission] |
 | P17 | Index failures never fail a book | Reports done with "search uses basic mode" and falls back to BM25. Startup re-indexes up to 20 books. Old index-only failures are settled | — | works | [processing._retry_failed_indexes] |
 | P18 | Gemini pacer | One process-wide AIMD concurrency limit (8 → 32, halves on a 429, honours Retry-After). Interactive calls go first | — | works | [be/pacer.py] |
-| P19 | Flash-Lite for books | `ENRICH_GEMINI_MODEL` lets book processing use gemini-2.5-flash-lite. Deploy keeps it | Gemini 2.5 Flash-Lite | works | [enrich/llm.py, scripts/deploy_cloudrun.sh] |
+| P19 | A separate model for books | `ENRICH_GEMINI_MODEL` lets book processing use another Gemini model with its own quota (e.g. the cheaper gemini-3.1-flash-lite). The deploy leaves it empty since Vertex retired gemini-2.5-flash-lite, so books run on `GEMINI_MODEL` | Gemini 3.5 Flash-Lite | works | [enrich/llm.py, scripts/deploy_cloudrun.sh] |
 | P20 | Cost estimate & confirm mode | Estimate before the job. `UPLOAD_CONFIRM=true` shows "Process with characters (~$x)" | — | works | [pipeline.estimate, VolumeNote.tsx] |
 | P21 | Provider fallback | Claude → Gemini on out-of-credit, auth or overload. Gemini is the live default (Claude credit gone) | Claude / Gemini | works | [be/enrich/llm.py] |
 | P22 | No-LLM fallback | Without any LLM: name-based cast and narrator reading, with a clear message | — | works | [pipeline.py, public_client.py] |
@@ -270,7 +270,7 @@ Same image with `PUBLIC_API=true` (entry `app.asgi:app`), Cloud Run service `tal
 | D1 | One container | The FastAPI image also serves the built frontend at `/`, so there is no CORS setup. No torch in the image | Docker | works | [Dockerfile, main.py mount] |
 | D2 | Cloud Run `talkback` | us-central1, min 0 / max 1 instance, no CPU throttling, 1 GiB | **Cloud Run**, Artifact Registry, Cloud Build | works | [scripts/deploy_cloudrun.sh] |
 | D3 | Data bucket | A Cloud Storage bucket mounted at `/app/data` (GCS FUSE) | **Cloud Storage** | works | [deploy_cloudrun.sh] |
-| D4 | Deploy script | Prints its plan by default and runs only with `--yes`. Refuses a dirty tree. Rsyncs `data/books` except `u-*` and `cast_settings.json`. Image tagged by git sha. Sets env (per-user, Flash-Lite, caps) | gcloud | works | [deploy_cloudrun.sh] |
+| D4 | Deploy script | Prints its plan by default and runs only with `--yes`. Refuses a dirty tree. Rsyncs `data/books` except `u-*` and `cast_settings.json`. Image tagged by git sha. Sets env (per-user, caps) | gcloud | works | [deploy_cloudrun.sh] |
 | D5 | Public service deploy | Builds if needed, deploys closed (`--no-allow-unauthenticated`) and prints the URL | — | works | [scripts/deploy_public_api.sh] |
 | D6 | Secrets | Boson key (and the legacy access token) live in Secret Manager | **Secret Manager** | works | [deploy_cloudrun.sh] |
 | D7 | Budget hard stop | A $50 budget triggers Pub/Sub, and a Cloud Run function unlinks billing at 100% | Budgets, Pub/Sub, Cloud Functions | works | [infra/budget_stop/main.py] |

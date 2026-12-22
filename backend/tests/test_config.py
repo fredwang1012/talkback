@@ -27,3 +27,15 @@ def test_preprocess_provider_defaults_to_gemini(monkeypatch):
     import llm as pre_llm
     monkeypatch.delenv("LLM_PROVIDER", raising=False)
     assert pre_llm.provider() == "gemini"
+
+
+def test_no_default_names_a_gemini_model_that_vertex_retired():
+    """Vertex AI retired the Gemini 2.5 models on 2026-10-20 (calls return 404), so neither a default nor a deploy
+    script may name one. Translation and the deployed book processing follow GEMINI_MODEL."""
+    from pathlib import Path
+    assert Settings.model_fields["translate_model"].default == ""
+    assert Settings.model_fields["enrich_gemini_model"].default == ""
+    assert not Settings.model_fields["gemini_model"].default.startswith("gemini-2.5")
+    scripts = Path(__file__).resolve().parents[2] / "scripts"
+    for name in ("deploy_cloudrun.sh", "deploy_public_api.sh"):
+        assert "gemini-2.5" not in (scripts / name).read_text(encoding="utf-8"), name

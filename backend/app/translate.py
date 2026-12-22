@@ -5,7 +5,7 @@ A paragraph is translated as the list of its TTS chunks' texts (one translated p
 the speaker, voice and delivery tags of the chunk it translates. Translation is lazy: only a paragraph the reader is
 about to hear (or see) is translated, never the whole book, so the spoiler rule holds by construction. Each paragraph's
 translation is cached on disk per book + paragraph + language (under the account's own folder with PER_USER), and
-invalidated when the paragraph's chunk texts change. Gemini (TRANSLATE_MODEL, Flash-Lite by default) on
+invalidated when the paragraph's chunk texts change. Gemini (TRANSLATE_MODEL, by default the enrichment model) on
 Vertex or AI Studio (app/gemini.py) when set up, else the public processing service on a clone (public_client.translate_passage)."""
 import asyncio
 import hashlib

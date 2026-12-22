@@ -81,12 +81,15 @@ else
 fi
 
 # 3. Deploy, closed.
+# ENRICH_GEMINI_MODEL is empty unless exported, so book processing runs on GEMINI_MODEL (gemini-3.5-flash-lite). Vertex AI
+# retired the old default (2.5 Flash-Lite) on 2026-10-20: a call to it returns 404. Export
+# ENRICH_GEMINI_MODEL=gemini-3.1-flash-lite for a cheaper model on its own Vertex quota (retires 2027-05-07 or later).
 gcloud run deploy "${SERVICE}" \
   --project "${PROJECT}" \
   --region "${REGION}" \
   --image "${IMAGE}" \
   --service-account "${SA}" \
-  --set-env-vars "PUBLIC_API=true,TRUST_PROXY=true,UPLOAD_LLM=gemini,GCP_PROJECT=${PROJECT},GCP_REGION=${REGION},USAGE_LOG_FILE=false,PUBLIC_BOOK_CAP_USD=${PUBLIC_BOOK_CAP_USD:-1000},PUBLIC_TOTAL_CAP_USD=${PUBLIC_TOTAL_CAP_USD:-1000},PUBLIC_IP_DAILY_CAP_USD=${PUBLIC_IP_DAILY_CAP_USD:-1000},PUBLIC_ANSWER_DAILY_CAP_USD=${PUBLIC_ANSWER_DAILY_CAP_USD:-1000},ENRICH_GEMINI_MODEL=${ENRICH_GEMINI_MODEL:-gemini-2.5-flash-lite},ENRICH_FALLBACK_ON_429=${ENRICH_FALLBACK_ON_429:-true},GEMINI_LOCATION=${GEMINI_LOCATION:-global}" \
+  --set-env-vars "PUBLIC_API=true,TRUST_PROXY=true,UPLOAD_LLM=gemini,GCP_PROJECT=${PROJECT},GCP_REGION=${REGION},USAGE_LOG_FILE=false,PUBLIC_BOOK_CAP_USD=${PUBLIC_BOOK_CAP_USD:-1000},PUBLIC_TOTAL_CAP_USD=${PUBLIC_TOTAL_CAP_USD:-1000},PUBLIC_IP_DAILY_CAP_USD=${PUBLIC_IP_DAILY_CAP_USD:-1000},PUBLIC_ANSWER_DAILY_CAP_USD=${PUBLIC_ANSWER_DAILY_CAP_USD:-1000},ENRICH_GEMINI_MODEL=${ENRICH_GEMINI_MODEL:-},ENRICH_FALLBACK_ON_429=${ENRICH_FALLBACK_ON_429:-true},GEMINI_LOCATION=${GEMINI_LOCATION:-global}" \
   --execution-environment gen2 \
   --add-volume "name=data,type=cloud-storage,bucket=${BUCKET}" \
   --add-volume-mount "volume=data,mount-path=/app/data" \
