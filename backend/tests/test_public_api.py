@@ -474,3 +474,11 @@ def test_disconnect_mid_stream_settles_exactly_once(pub):
     assert public_api._streams == {} and public_api._started_slots == {}
     asyncio.run(asyncio.sleep(0))
     assert public_api.answer_budget.spent() == spent       # nothing was charged twice
+
+
+def test_a_trailing_newline_does_not_reach_a_public_route(pub):
+    # BodyLimit looks paths up exactly. Starlette before 1.11.1 also routed "/api/public/answer\n" to the endpoint
+    # (CVE-2026-155940), so such a request skipped the body cap; it must not reach the endpoint at all.
+    big = b"x" * (public_api.ANSWER_BODY_LIMIT + 1)
+    r = pub.post("/api/public/answer%0A", content=big, headers={"content-type": "application/json"})
+    assert r.status_code == 404

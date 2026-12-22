@@ -374,3 +374,13 @@ def test_vertex_indexing_is_retried_after_a_failure(client, monkeypatch):
     book_id = post(client, "b.txt", b"One paragraph.\n\nTwo.").json()["book_id"]
     st = client.get(f"/api/books/{book_id}/status").json()
     assert len(calls) == 3 and st["index"]["state"] == "done"
+
+
+def test_a_trailing_newline_does_not_reach_the_upload_route(client, monkeypatch):
+    # UploadSizeLimit matches the path exactly. Starlette before 1.11.1 also routed "/api/books/upload\n" to the
+    # upload endpoint (CVE-2026-155940), so such a request skipped the cap; it must not reach the endpoint at all.
+    # 405, not 404: the path now only matches /api/books/{book_id}, which takes no POST.
+    monkeypatch.setattr(ingest_upload, "MAX_UPLOAD_BYTES", 100)
+    r = client.post("/api/books/upload%0A", files={"file": ("big.txt", b"x" * 1000)},
+                    data={"title": "T", "author": "A", "kind": "novel"})
+    assert r.status_code == 405
