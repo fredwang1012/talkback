@@ -2,6 +2,7 @@
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from starlette.requests import ClientDisconnect, Request
 
 from app import main
 from app.voiceface import deps as vdeps
@@ -168,3 +169,132 @@ def test_stalled_upstream_is_cut_off_by_the_overall_deadline(tmp_path, monkeypat
         client.post("/api/avatar/stream", json=BODY)
     assert time.monotonic() - t < 5
     assert not list(d.glob("*.mp4")) and not list(d.glob("*.tmp")) and avatar_routes._avatar_locks == {}
+
+
+# ---- #159: the client leaves (Stop, barge-in, reload) and the stream must still let go of its lock and of Boson ----
+
+class _Upstream(httpx.AsyncByteStream):
+    """Boson's body: hands out CHUNKS, then stalls for ever if `stall`. Records whether it was closed."""
+
+    def __init__(self, stall=False):
+        self.stall, self.closed = stall, False
+
+    async def __aiter__(self):
+        import asyncio
+        for c in CHUNKS:
+            yield c
+        if self.stall:
+            await asyncio.Event().wait()
+
+    async def aclose(self):
+        import asyncio
+        await asyncio.sleep(0)  # a real close needs a turn of the loop, and is lost if that turn is cancelled
+        self.closed = True
+
+
+async def _stream_response(tmp_path, monkeypatch, upstream):
+    """The route's own response for a clip that is not cached, with `upstream` as Boson's body."""
+    _, _, d = stream_env(tmp_path, monkeypatch)
+    monkeypatch.setattr(vdeps, "boson", BosonClient(transport=httpx.MockTransport(
+        lambda req: httpx.Response(200, stream=upstream, headers={"X-Video-Id": "video_9"}))))
+    request = Request({"type": "http", "headers": [], "client": ("1.2.3.4", 5)})
+    resp = await avatar_routes.lipsync_stream(avatar_routes.LipSyncRequest(**BODY), request)
+    assert len(avatar_routes._avatar_locks) == 1  # the render holds its lock
+    return resp, d
+
+
+def _scope(spec_version):
+    return {"type": "http", "asgi": {"version": "3.0", "spec_version": spec_version}}
+
+
+def _nothing_left_behind(upstream, d):
+    return upstream.closed and avatar_routes._avatar_locks == {} and not list(d.glob("*"))
+
+
+async def test_client_gone_before_the_first_byte_frees_the_lock_and_closes_boson(tmp_path, monkeypatch):
+    """uvicorn's path (ASGI spec 2.3): the disconnect is already waiting when the response starts to send."""
+    upstream = _Upstream(stall=True)
+    resp, d = await _stream_response(tmp_path, monkeypatch, upstream)
+
+    async def receive():
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        pass  # uvicorn drops what is sent after a disconnect
+
+    await resp(_scope("2.3"), receive, send)
+    assert _nothing_left_behind(upstream, d)
+
+
+async def test_send_failing_at_the_response_start_frees_the_lock_and_closes_boson(tmp_path, monkeypatch):
+    """ASGI spec 2.4 servers report the disconnect as an OSError from send."""
+    import asyncio
+    upstream = _Upstream()
+    resp, d = await _stream_response(tmp_path, monkeypatch, upstream)
+
+    async def receive():
+        await asyncio.Event().wait()
+
+    async def send(message):
+        raise OSError("client went away")
+
+    with pytest.raises(ClientDisconnect):
+        await resp(_scope("2.4"), receive, send)
+    assert _nothing_left_behind(upstream, d)
+
+
+async def test_client_gone_mid_stream_frees_the_lock_and_closes_boson(tmp_path, monkeypatch):
+    """Stop while the clip is playing: the body was started and is waiting on Boson when the disconnect arrives."""
+    import asyncio
+    upstream = _Upstream(stall=True)
+    resp, d = await _stream_response(tmp_path, monkeypatch, upstream)
+    sent, left = [], asyncio.Event()
+
+    async def receive():
+        await left.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        sent.append(message.get("body"))
+        if len(sent) == 1 + len(CHUNKS):  # the start message and every chunk Boson had: now the client leaves
+            left.set()
+
+    await asyncio.wait_for(resp(_scope("2.3"), receive, send), 5)
+    assert sent[1:] == CHUNKS
+    assert _nothing_left_behind(upstream, d)
+
+
+async def test_client_gone_while_a_chunk_is_being_sent_frees_the_lock_and_closes_boson(tmp_path, monkeypatch):
+    """A slow client leaves while a chunk waits to be written: the body is parked at its yield, not at Boson."""
+    import asyncio
+    upstream = _Upstream()
+    resp, d = await _stream_response(tmp_path, monkeypatch, upstream)
+    left = asyncio.Event()
+
+    async def receive():
+        await left.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        if message["type"] == "http.response.body":
+            left.set()
+            await asyncio.Event().wait()  # the write never completes
+
+    await asyncio.wait_for(resp(_scope("2.3"), receive, send), 5)
+    assert _nothing_left_behind(upstream, d)
+
+
+async def test_a_lock_that_is_never_released_turns_into_a_503_not_a_hang(tmp_path, monkeypatch):
+    _, calls, _ = stream_env(tmp_path, monkeypatch)
+    monkeypatch.setattr(avatar_routes, "LOCK_WAIT_SECONDS", 0.05)
+    key = avatar_routes._lipsync_inputs(avatar_routes.LipSyncRequest(**BODY))[2]
+    await avatar_routes._acquire_avatar_key(key)  # a render that never lets go
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://t") as c:
+            for path in ("/api/avatar/stream", "/api/avatar/talk"):
+                r = await c.post(path, json=BODY)
+                assert r.status_code == 503 and "still being rendered" in r.json()["detail"]
+        assert calls == [] and avatar_routes._avatar_locks[key][1] == 1  # the waiters left no trace
+    finally:
+        avatar_routes._release_avatar_key(key)
+    assert avatar_routes._avatar_locks == {}
