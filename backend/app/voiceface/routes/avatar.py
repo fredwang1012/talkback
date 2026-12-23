@@ -8,6 +8,7 @@ import time
 from contextlib import AsyncExitStack
 from pathlib import Path
 
+import anyio
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -24,14 +25,22 @@ router = APIRouter()
 
 _TTS_URL = re.compile(r"^/media/tts/([0-9a-f]{64})\.mp3$")
 _avatar_locks: dict[str, list] = {}  # key -> [lock, holders + waiters]; dropped only when nobody uses it
+LOCK_WAIT_SECONDS = 150  # as long as one render may take (STREAM_MAX_SECONDS); the page gives up on a clip sooner
 
 
 async def _acquire_avatar_key(key: str) -> None:
-    """Take the per-key render lock. The count covers waiters too, so the entry is never replaced under them."""
+    """Take the per-key render lock. The count covers waiters too, so the entry is never replaced under them.
+
+    The wait is bounded (503), so a lock that is never released cannot hold later requests for that clip for ever (#159).
+    """
     entry = _avatar_locks.setdefault(key, [asyncio.Lock(), 0])
     entry[1] += 1
     try:
-        await entry[0].acquire()
+        async with asyncio.timeout(LOCK_WAIT_SECONDS):
+            await entry[0].acquire()
+    except TimeoutError:
+        _drop_avatar_ref(key, entry)
+        raise HTTPException(503, "That clip is still being rendered; try again in a moment.") from None
     except BaseException:
         _drop_avatar_ref(key, entry)
         raise
@@ -120,6 +129,26 @@ STREAM_MAX_BYTES = 40 * 1024 * 1024
 STREAM_MAX_SECONDS = 150
 
 
+class _OwnedStream(StreamingResponse):
+    """A streamed response that lets go of what it holds when the response ends, however it ends (#159).
+
+    A body's own `finally` runs only if the body was started, and at once only if it is closed. Starlette does
+    neither when the client has left: the body is never started if sending the response start fails, and a body
+    parked at its `yield` (a chunk waiting to be written) is dropped without being closed.
+    """
+
+    def __init__(self, *args, cleanup, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._cleanup = cleanup
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            with anyio.CancelScope(shield=True):
+                await self._cleanup()
+
+
 @router.post("/api/avatar/stream", dependencies=[Depends(deps.require_access)])
 async def lipsync_stream(req: LipSyncRequest, request: Request):
     """Streaming lip-sync: proxies Boson's fragmented-MP4 stream so playback starts at the first frames.
@@ -132,7 +161,7 @@ async def lipsync_stream(req: LipSyncRequest, request: Request):
     if clip.is_file():
         return {"video_url": f"/media/avatar/{clip.name}"}
     await _acquire_avatar_key(key)
-    handed_off = False  # the response body owns the lock from the moment it is returned
+    handed_off = False  # the response owns the lock and the Boson stream from the moment it is returned
     stack = AsyncExitStack()
     try:
         if clip.is_file():  # another request finished it while we waited
@@ -150,6 +179,13 @@ async def lipsync_stream(req: LipSyncRequest, request: Request):
             raise deps.boson_http_error(e)
         except TimeoutError:
             raise HTTPException(504, "Boson took too long to start the avatar stream.")
+        released = False
+
+        def release():  # once: a body that was started and the response both end here
+            nonlocal released
+            if not released:
+                released = True
+                _release_avatar_key(key)
 
         async def body():
             tmp = clip.with_name(f"{clip.stem}.{secrets.token_hex(6)}.stream.tmp")  # unique per request
@@ -176,16 +212,26 @@ async def lipsync_stream(req: LipSyncRequest, request: Request):
                 ok = total > 0
             finally:  # also runs on client disconnect (GeneratorExit / cancellation)
                 try:
-                    await stack.aclose()
+                    with anyio.CancelScope(shield=True):  # a disconnect cancels Starlette's scope for good: close anyway
+                        await stack.aclose()
                 except BaseException:
                     ok = False
                 if ok:
                     tmp.replace(clip)
                 else:
                     tmp.unlink(missing_ok=True)
-                _release_avatar_key(key)
+                release()
 
-        resp = StreamingResponse(body(), media_type="video/mp4", headers={"Cache-Control": "no-store"})
+        chunks_out = body()
+
+        async def let_go():
+            try:
+                await chunks_out.aclose()  # a started body runs its `finally` now; one never started has nothing to run
+                await stack.aclose()
+            finally:
+                release()
+
+        resp = _OwnedStream(chunks_out, cleanup=let_go, media_type="video/mp4", headers={"Cache-Control": "no-store"})
         handed_off = True
         return resp
     finally:
