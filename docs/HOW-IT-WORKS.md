@@ -1467,6 +1467,8 @@ translation/detect/describe/face -> local heuristics or nothing. "Busy" (429) wa
 
 ## 22. Deploy scripts and environment
 
+- Both scripts read the project id, project number, buckets and owner email from the environment or the git-ignored
+  `scripts/deploy.env` (`scripts/_deploy_env.sh`; template `scripts/deploy.env.example`) and stop if one is missing.
 - `scripts/deploy_cloudrun.sh --yes`: refuses a dirty tree (image tag = commit), checks the `boson-api-key` secret,
   rsyncs `data/books` to the data bucket's `books/` excluding `u-*` uploads and `cast_settings.json` (never
   overwrites live data, never deletes), `gcloud builds submit`, then `gcloud run deploy talkback` with:

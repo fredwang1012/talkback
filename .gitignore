@@ -6,6 +6,8 @@
 .env
 **/.env
 !**/.env.example
+# your own Google Cloud project, buckets and sign-in email for the deploy scripts (copy scripts/deploy.env.example)
+scripts/deploy.env
 
 # Python
 __pycache__/

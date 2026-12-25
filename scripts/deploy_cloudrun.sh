@@ -6,14 +6,16 @@ set -euo pipefail
 # (turning conversion off everywhere breaks gcloud.cmd itself). Ignored on Linux and macOS.
 export MSYS2_ARG_CONV_EXCL="volume="
 
-PROJECT=frederick-talkback
+# Your own project, bucket and sign-in email come from the environment or scripts/deploy.env (git-ignored), never from git.
+source "$(dirname "$0")/_deploy_env.sh"
+require_deploy_vars GCP_PROJECT GCP_PROJECT_NUMBER DATA_BUCKET OWNER_EMAILS
+PROJECT="${GCP_PROJECT}"
 REGION=us-central1
 SERVICE=talkback
-BUCKET=frederick-talkback-data
-PROJECT_NUMBER=272822965835
+BUCKET="${DATA_BUCKET}"
+PROJECT_NUMBER="${GCP_PROJECT_NUMBER}"
 # Cloud Run IAP JWT audience: /projects/PROJECT_NUMBER/locations/REGION/services/SERVICE (IAP signed-headers docs)
 IAP_AUDIENCE="/projects/${PROJECT_NUMBER}/locations/${REGION}/services/${SERVICE}"
-OWNER_EMAILS="fredwang1012@gmail.com"
 SA="talkback-api@${PROJECT}.iam.gserviceaccount.com"
 REPO="${REGION}-docker.pkg.dev/${PROJECT}/talkback"
 

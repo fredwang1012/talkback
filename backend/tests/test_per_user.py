@@ -16,7 +16,7 @@ from app.config import settings
 from app.ratelimit import TokenBucket
 from tests.test_api import env  # noqa: F401  (fixture)
 
-AUD = "/projects/272822965835/locations/us-central1/services/talkback"
+AUD = "/projects/123456789012/locations/us-central1/services/talkback"
 OWNER, ALICE, BOB = "owner@example.com", "alice@example.com", "bob@example.com"
 PNG = b"\x89PNG\r\n\x1a\nfake"
 

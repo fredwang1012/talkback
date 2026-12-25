@@ -161,7 +161,7 @@ What `deploy_cloudrun.sh --yes` does: it refuses a dirty tree, checks the secret
 `gcloud storage rsync data/books -> gs://<data bucket>/books`. It skips `u-*` uploads and `cast_settings.json`, never
 deletes, and never syncs portraits. Then it runs `gcloud builds submit` and `gcloud run deploy` with the env above and
 `--no-allow-unauthenticated --iap`. `deploy_public_api.sh` reuses the image when the tag exists and deploys closed.
-Project, region and bucket are constants at the top of each script; see [DEPLOY.md](DEPLOY.md).
+Project, buckets and the owner's email come from the environment or the git-ignored `scripts/deploy.env`; the region is a constant at the top of each script. See [DEPLOY.md](DEPLOY.md).
 
 ### 2.2 Local development
 

@@ -7,7 +7,7 @@ import pytest
 
 from app.gcp.vectorstore import VectorStore, VectorStoreError, rrf, spoiler_filter
 
-COLL = "projects/frederick-talkback/locations/us-central1/collections/chunks"
+COLL = "projects/test-project/locations/us-central1/collections/chunks"
 BASE = f"https://vectorsearch.googleapis.com/v1/{COLL}"
 
 
@@ -33,7 +33,7 @@ def test_spoiler_filter():
 
 
 def test_upsert_shape_and_auth(monkeypatch):
-    monkeypatch.setattr(settings, "gcp_project", "frederick-talkback")   # its own project, never from .env
+    monkeypatch.setattr(settings, "gcp_project", "test-project")   # its own project, never from .env
     seen = []
 
     def handler(req):
@@ -43,7 +43,7 @@ def test_upsert_shape_and_auth(monkeypatch):
     r = seen[0]
     assert r.method == "POST" and str(r.url) == f"{BASE}/dataObjects:batchCreate"
     assert r.headers["authorization"] == "Bearer tok"
-    assert r.headers["x-goog-user-project"] == "frederick-talkback"
+    assert r.headers["x-goog-user-project"] == "test-project"
     assert json.loads(r.content) == {"requests": [{
         "parent": COLL, "dataObjectId": "b__1",
         "dataObject": {"data": {"chunk_id": "1", "text": "t"},

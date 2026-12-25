@@ -1,31 +1,40 @@
 # Deploying Talkback
 
-You do not need any of this to run Talkback locally (see the README Quickstart). This is how the author deployed it. The
-project id `frederick-talkback`, the bucket `frederick-talkback-data` and the service account below are the author's own
-GCP resources and are baked into `scripts/deploy_cloudrun.sh` as constants; substitute your own project, region and bucket
-(edit the constants at the top of the script) before deploying anywhere else.
+You do not need any of this to run Talkback locally (see the README Quickstart). This is how the author deployed it.
+
+The scripts hold no project id, bucket name or email address. They read five settings from the environment, or from
+`scripts/deploy.env`, which is git-ignored: copy `scripts/deploy.env.example` to `scripts/deploy.env` and fill in
+`GCP_PROJECT`, `GCP_PROJECT_NUMBER`, `DATA_BUCKET`, `PUBLIC_BUCKET` and `OWNER_EMAILS`. A value exported in your shell
+wins over the file, and a script stops and names what is missing before it does anything. The region (`us-central1`)
+and the service names are constants at the top of each script.
+
+The commands on this page use the same names as shell variables. Load them into your shell once before pasting one:
+
+```
+set -a; . <(tr -d '\r' < scripts/deploy.env); set +a
+```
 
 One container serves everything (entry point `app.asgi:app`, which also selects the public processing API below when `PUBLIC_API=true`): the FastAPI API, cached audio (`/media`), portraits, and the built frontend (the
 backend mounts `frontend/dist` at `/` when it exists). Same origin, so the browser needs no CORS setup.
 
 Status: both services (`talkback` and `talkback-public`) are built and deployed with these scripts.
 
-## Cloud Run (GCP project `frederick-talkback`, region `us-central1`)
+## Cloud Run (your own GCP project, region `us-central1`)
 
-Already in place: Artifact Registry repo `talkback`, service account `talkback-api@frederick-talkback.iam.gserviceaccount.com`
-with its roles, bucket `gs://frederick-talkback-data`.
+Needed before the first deploy: Artifact Registry repo `talkback`, service account
+`talkback-api@${GCP_PROJECT}.iam.gserviceaccount.com` with its roles, bucket `gs://${DATA_BUCKET}`.
 
 1. Create the one secret (once). The script checks for it and stops, printing this command, if it is missing:
    ```
-   printf %s "$BOSON_API_KEY" | gcloud secrets create boson-api-key --data-file=- --project frederick-talkback
+   printf %s "$BOSON_API_KEY" | gcloud secrets create boson-api-key --data-file=- --project ${GCP_PROJECT}
    ```
 2. `scripts/deploy_cloudrun.sh` prints its plan and does nothing; `scripts/deploy_cloudrun.sh --yes` runs it:
    - refuses a dirty git tree unless `--allow-dirty` is passed;
    - syncs `data/books` (skipping `u-*` user uploads and every `cast_settings.json`, so settings saved on the live site survive) to the bucket with `gcloud storage rsync`. Portraits,
      `data/uploads` and `data/samples` are never synced and nothing is deleted from the bucket (it also holds books
      uploaded via the deployed app). Portraits are personal: upload any you want public by hand, e.g.
-     `gcloud storage cp data/portraits/<file> gs://frederick-talkback-data/portraits/`;
-   - builds `us-central1-docker.pkg.dev/frederick-talkback/talkback/api:<git short sha>` with Cloud Build;
+     `gcloud storage cp data/portraits/<file> gs://${DATA_BUCKET}/portraits/`;
+   - builds `us-central1-docker.pkg.dev/${GCP_PROJECT}/talkback/api:<git short sha>` with Cloud Build;
    - deploys service `talkback` with `RETRIEVAL_BACKEND=vertex`, the secret as `BOSON_API_KEY`, the env vars
      `UPLOAD_LLM=gemini`, `ENRICH_GEMINI_MODEL` (empty unless you export it: book processing then runs on `GEMINI_MODEL`,
      `gemini-3.5-flash-lite`, like answers; Vertex AI retired the old `gemini-2.5-flash-lite` on 2026-10-20), `UPLOAD_ENRICH=true`, `UPLOAD_CONFIRM=false`, `UPLOAD_BOOK_CAP_USD` and `UPLOAD_TOTAL_CAP_USD`
@@ -192,15 +201,15 @@ a spent daily quota fails the call at once without slowing other calls (uploads 
 The `talkback` service is private: Cloud Run IAP with a custom OAuth client (personal Gmail projects have no organization, so the
 Google-managed client cannot be used). The old `TALKBACK_ACCESS_TOKEN` code is no longer deployed.
 - Allow someone (they must also be a test user on the OAuth consent screen while it is in Testing):
-  `gcloud beta iap web add-iam-policy-binding --member=user:EMAIL --role=roles/iap.httpsResourceAccessor --resource-type=cloud-run --service=talkback --region=us-central1 --project=frederick-talkback`
+  `gcloud beta iap web add-iam-policy-binding --member=user:EMAIL --role=roles/iap.httpsResourceAccessor --resource-type=cloud-run --service=talkback --region=us-central1 --project=${GCP_PROJECT}`
 - Remove: same command with `remove-iam-policy-binding`.
 - The OAuth client JSON lives in the gitignored `.iap-client.json`; the client needs the redirect URI
   `https://iap.googleapis.com/v1/oauth/clientIds/<CLIENT_ID>:handleRedirect`.
-- Turn the gate off (e.g. for a public demo): `gcloud beta run services update talkback --region us-central1 --project frederick-talkback --no-iap` and add `allUsers` as `roles/run.invoker`; on again with `--iap` and remove `allUsers`.
+- Turn the gate off (e.g. for a public demo): `gcloud beta run services update talkback --region us-central1 --project ${GCP_PROJECT} --no-iap` and add `allUsers` as `roles/run.invoker`; on again with `--iap` and remove `allUsers`.
 
 ## Per-account data (`PER_USER`)
 The deploy script sets `PER_USER=true`, `IAP_AUDIENCE=/projects/<PROJECT_NUMBER>/locations/us-central1/services/talkback`,
-`OWNER_EMAILS` (the owner's account, a constant at the top of the script) and `OWNER_ONLY_BOOKS=hp*`. Local runs leave `PER_USER` unset and keep one shared
+`OWNER_EMAILS` (the owner's account, from `scripts/deploy.env`) and `OWNER_ONLY_BOOKS=hp*`. Local runs leave `PER_USER` unset and keep one shared
 `data/` namespace exactly as before.
 - The user is the email in the IAP JWT (`x-goog-iap-jwt-assertion`), verified against Google's IAP public keys and the
   audience above. The plain `x-goog-authenticated-user-email` header is ignored. No IAP header at all (for example when the
@@ -257,16 +266,16 @@ uses the same ones unless you export other `PUBLIC_*_CAP_USD` values before depl
 A cap answers `402` and a rate limit or full slot `429`, each with `{"detail", "code"}`. Counters live in the bucket's
 `usage/` folder: `upload_spend.json` (cumulative enrichment), `public_answer_spend.json` (answers, today),
 `public_ip_spend.json` (per address, today). To reset one, delete that file
-(`gcloud storage rm gs://frederick-talkback-public/usage/<file>`) and restart the instance by redeploying or waiting
+(`gcloud storage rm gs://${PUBLIC_BUCKET}/usage/<file>`) and restart the instance by redeploying or waiting
 for it to idle out (counters are also cached in memory). To change a cap, redeploy with a different env value.
 
 ### One-time setup
 
 ```
-gcloud iam service-accounts create talkback-public --display-name "Talkback public API" --project frederick-talkback
-gcloud projects add-iam-policy-binding frederick-talkback --member serviceAccount:talkback-public@frederick-talkback.iam.gserviceaccount.com --role roles/aiplatform.user
-gcloud storage buckets create gs://frederick-talkback-public --project frederick-talkback --location us-central1 --uniform-bucket-level-access
-gcloud storage buckets add-iam-policy-binding gs://frederick-talkback-public --member serviceAccount:talkback-public@frederick-talkback.iam.gserviceaccount.com --role roles/storage.objectAdmin
+gcloud iam service-accounts create talkback-public --display-name "Talkback public API" --project ${GCP_PROJECT}
+gcloud projects add-iam-policy-binding ${GCP_PROJECT} --member serviceAccount:talkback-public@${GCP_PROJECT}.iam.gserviceaccount.com --role roles/aiplatform.user
+gcloud storage buckets create gs://${PUBLIC_BUCKET} --project ${GCP_PROJECT} --location us-central1 --uniform-bucket-level-access
+gcloud storage buckets add-iam-policy-binding gs://${PUBLIC_BUCKET} --member serviceAccount:talkback-public@${GCP_PROJECT}.iam.gserviceaccount.com --role roles/storage.objectAdmin
 ```
 
 The service account has no other role: no Secret Manager, no access to the `talkback` data bucket. The service holds no secrets.
@@ -283,9 +292,9 @@ without a Google identity token, which the local app treats as "processing servi
 
 ```
 # open: anyone can call it (the caps above bound the spend)
-gcloud run services add-iam-policy-binding talkback-public --project frederick-talkback --region us-central1 --member=allUsers --role=roles/run.invoker
+gcloud run services add-iam-policy-binding talkback-public --project ${GCP_PROJECT} --region us-central1 --member=allUsers --role=roles/run.invoker
 # close it again
-gcloud run services remove-iam-policy-binding talkback-public --project frederick-talkback --region us-central1 --member=allUsers --role=roles/run.invoker
+gcloud run services remove-iam-policy-binding talkback-public --project ${GCP_PROJECT} --region us-central1 --member=allUsers --role=roles/run.invoker
 ```
 
 Check from a shell: `curl -s -o /dev/null -w "%{http_code}\n" <URL>/api/health` is `403` when closed, `200` when open.
