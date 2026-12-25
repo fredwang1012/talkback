@@ -77,6 +77,8 @@ export class ReaderEngine {
   private currentVoice: string | undefined;
   private wantPlay = false;
   private gen = 0;
+  // the start of chunk `index` that has not reached its audio yet: Play after a pause runs it again (see startChunk)
+  private starting: { resume: boolean } | null = null;
   private current: Loaded | null = null;
   private entries = new Map<number, Entry>();
   private listeners = new Set<(s: Snapshot) => void>();
@@ -274,6 +276,7 @@ export class ReaderEngine {
   /** `resume`: a voice switch mid-chunk (continue at the same word). `chained`: the previous chunk just ended. */
   private async startChunk(i: number, { resume = false, chained = false } = {}): Promise<void> {
     const gen = ++this.gen;
+    this.starting = { resume };
     this.cancelGate();
     const entry = this.entry(i);
     this.prefetchFrom(i); // request the lookahead now, in parallel with the first chunk, not after it starts
@@ -284,8 +287,7 @@ export class ReaderEngine {
     try {
       const loaded = await entry.promise;
       if (gen !== this.gen) return; // a seek happened while loading
-      if (!this.wantPlay) {
-        this.current = loaded;
+      if (!this.wantPlay) { // paused while loading: `starting` stays set, so Play starts this chunk properly
         this.set("paused");
         return;
       }
@@ -306,8 +308,10 @@ export class ReaderEngine {
         if (gen !== this.gen) return;
         this.gate = null;
         if (!this.wantPlay) { // paused while waiting: the clip stays joined and starts with the voice on play
+          if (old) this.stopCurrent(false);
           this.current = loaded;
           this.currentVoice = entry.voice;
+          this.starting = null;
           loaded.audio.onended = () => this.handleEnded(gen);
           this.set("paused");
           return;
@@ -316,11 +320,13 @@ export class ReaderEngine {
       if (old) this.stopCurrent(false);
       this.current = loaded;
       this.currentVoice = entry.voice;
+      this.starting = null;
       loaded.audio.currentTime = at;
       loaded.audio.playbackRate = rateFor(this.speed, entry.speed);
       loaded.audio.onended = () => this.handleEnded(gen);
       await loaded.audio.play();
       if (gen !== this.gen) return;
+      if (!this.wantPlay) { loaded.audio.pause(); this.set("paused"); return; } // paused while the element was starting
       this.speech?.start({ index: i, chunk: this.chunks[i] }, loaded.audio, loaded.timestamps);
       if (at > 0) this.joinLate(i, gen); // resumed mid-chunk (voice switch): the clip joins when it can
       this.set("playing");
@@ -352,13 +358,20 @@ export class ReaderEngine {
   play(): void {
     if (this.state === "playing" || this.chunks.length === 0) return;
     this.wantPlay = true;
+    if (this.state === "paused" && this.starting) { // paused before this chunk's audio began
+      void this.startChunk(this.index, this.starting);
+      return;
+    }
     if (this.state === "paused" && this.current) {
       const cur = this.current;
       void cur.audio.play().then(() => {
+        if (this.current !== cur) return; // moved on meanwhile
+        if (!this.wantPlay) { cur.audio.pause(); return; } // paused again before it started
         // a chunk that loaded while paused has not been announced yet (a resumed one is still open)
         if (this.speech && !this.speech.open && this.current === cur) this.speech.start({ index: this.index, chunk: this.chunks[this.index] }, cur.audio, cur.timestamps);
         this.set("playing"); this.holdClips(this.index, this.clipAheadAt(this.index));
       }, (e) => {
+        if (this.current !== cur) return;
         this.wantPlay = false;
         if (isAutoplayBlock(e)) this.set("paused", TAP_TO_PLAY);
         else this.set("error", e instanceof Error ? e.message : String(e));
@@ -390,6 +403,7 @@ export class ReaderEngine {
     this.cancelGate();
     this.stopCurrent();
     this.index = next;
+    this.starting = null;
     this.prefetchFrom(next);
     this.holdClips(next, this.clipAheadAt(next), false); // clips that are no longer next are cancelled; none opens until play
     if (this.wantPlay) void this.startChunk(next);
