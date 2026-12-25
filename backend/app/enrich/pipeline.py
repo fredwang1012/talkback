@@ -342,7 +342,7 @@ async def _run(book_id: str, path: Path, report: Report, llm: LLM, indexer: Inde
     state = {"stage": STAGES[0]}
 
     async def save(book: Book) -> None:
-        await asyncio.to_thread(books.save_book, path, book)
+        await asyncio.to_thread(books.save_enriched, path, book)
 
     try:
         book = Book.model_validate_json(books.read_bytes(path))

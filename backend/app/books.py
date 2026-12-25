@@ -295,6 +295,22 @@ def save_book(path, book: Book) -> None:
     _series_index = None
 
 
+def save_enriched(path, book: Book) -> None:
+    """save_book for an enrichment, which holds its own copy of the book for minutes: a series written to book.json
+    meanwhile (the early check, or another upload's reconciliation) is kept instead of overwritten."""
+    path = Path(path)
+    with write_lock(path):
+        try:
+            disk = Book.model_validate_json(read_bytes(path))
+        except (OSError, ValueError):   # gone or unreadable: nothing to keep
+            disk = None
+        if disk is not None:
+            if disk.series:
+                book.series, book.series_index = disk.series, disk.series_index
+            book.series_checked = list(dict.fromkeys([*book.series_checked, *disk.series_checked]))
+        save_book(path, book)
+
+
 def update_book(path, change) -> Book:
     """Read-modify-write of book.json under its write lock: `change(book)` edits a fresh parse (never the cached
     object), which is then saved. Returns the saved book."""
