@@ -98,7 +98,7 @@ the line is crossed: set the budget below what you can afford to lose. It does n
 Setup, once (the project, the billing account id and the email address are yours to fill in):
 
 ```bash
-PROJECT=frederick-talkback REGION=us-central1 BILLING_ACCOUNT=XXXXXX-XXXXXX-XXXXXX EMAIL=you@example.com
+PROJECT=your-project-id REGION=us-central1 BILLING_ACCOUNT=XXXXXX-XXXXXX-XXXXXX EMAIL=you@example.com
 SA=budget-stop@${PROJECT}.iam.gserviceaccount.com
 
 gcloud services enable cloudbilling.googleapis.com billingbudgets.googleapis.com cloudfunctions.googleapis.com \
