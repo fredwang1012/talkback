@@ -204,6 +204,8 @@ async def _index_in_background(book: Book, chunks) -> None:
             logging.getLogger("app.main").warning("vertex indexing failed: %s %s", type(e).__name__, getattr(e, "status", ""))
             final = {"state": "error", "done": 0, "total": total, "message": INDEX_FAILED_MESSAGE}
     finally:
+        if final is not None and book_id not in _deleted:   # known before the job is seen to be over (_enrich_indexer)
+            _upload_status[book_id] = _index_status(book_id, final)
         _index_jobs.discard(book_id)
         indexes._index_for.cache_clear()
         pending = _index_writes.pop(book_id, None)
@@ -377,6 +379,9 @@ async def _enrich_indexer(book: Book) -> None:
     next start retries it (_retry_failed_indexes); it is then raised for the pipeline, which finishes the book anyway."""
     if settings.retrieval_backend == "vertex":
         from .gcp.indexing import load_chunks
+        while book.id in _index_jobs:   # the upload's own indexing job is still queued or running: never overlap it
+            await asyncio.sleep(1.0)
+        # read after the wait: that job has usually just finished the whole index
         done = (_mem_index(book.id) or (ingest_upload.read_status(book.id) or {}).get("index") or {}).get("state") == "done"
         if done:
             # The upload already indexed every chunk. A re-index would only add the "speaker" field, which no search
@@ -385,7 +390,7 @@ async def _enrich_indexer(book: Book) -> None:
             return
         embedder, store = indexes._vertex_deps()
         chunks = await asyncio.to_thread(load_chunks, book)
-        while book.id in _index_jobs:   # the upload's own indexing job is still queued or running: never overlap it
+        while book.id in _index_jobs:   # one may have started while the chunks were read
             await asyncio.sleep(1.0)
         _index_jobs.add(book.id)
         try:
@@ -408,7 +413,8 @@ MAX_STARTUP_REINDEX = 20   # failed indexes retried per start (each is a paid em
 
 
 def _failed_indexes() -> list[str]:
-    """Uploads whose status.json says the Vertex index failed (a transient error at upload or enrichment time)."""
+    """Uploads whose status.json says the Vertex index failed (a transient error at upload or enrichment time, or a
+    restart: _settle_interrupted_indexes)."""
     out = []
     for path in sorted((settings.data_dir / "books").glob("u-*/status.json")):
         book_id = path.parent.name
@@ -580,6 +586,43 @@ async def _resume_enrichments() -> None:
         await asyncio.gather(*jobs, return_exceptions=True)
     except Exception as e:
         logging.getLogger("app.main").warning("resuming enrichment failed: %s", type(e).__name__)
+
+
+INDEX_INTERRUPTED_MESSAGE = "Search indexing was interrupted."
+
+
+def _settle_interrupted_indexes() -> None:
+    """Startup, worker thread: no indexing job survives a restart, so a status.json still saying "running" or "queued"
+    becomes "error" (_retry_failed_indexes and the local backfill then rebuild it), or "done" when the local vectors
+    were saved just before. Left as it was, the book would never be indexed again, and the first status update would
+    read it back as a live job that blocks deleting the book. Books this process already works on are left alone."""
+    for path in sorted((settings.data_dir / "books").glob("u-*/status.json")):
+        book_id = path.parent.name
+        try:
+            st = ingest_upload.read_status(book_id) or {}
+            index = st.get("index") or {}
+            if (index.get("state") not in ("running", "queued") or book_id in _upload_status
+                    or not books._ID.match(book_id)):
+                continue
+            saved = settings.retrieval_backend != "vertex" and _local_vectors_saved(book_id)
+            index = ({**index, "state": "done", "done": index.get("total", 0)} if saved
+                     else {**index, "state": "error", "message": INDEX_INTERRUPTED_MESSAGE})
+            ingest_upload.save_status(book_id, {**st, "index": index})
+        except Exception as e:   # one unreadable book never stops the others
+            logging.getLogger("app.main").warning("settling the index of %s failed: %s", book_id, type(e).__name__)
+
+
+def _local_vectors_saved(book_id: str) -> bool:
+    from . import local_index
+    index_dir = settings.data_dir / "books" / book_id / "index"
+    return (index_dir / "chunks.json").is_file() and local_index.has_embeddings(
+        index_dir, len(local_index.load_chunks(index_dir)))
+
+
+async def run_startup_jobs() -> None:
+    """Everything a restart interrupted. The index states are settled first: the other jobs read them."""
+    await asyncio.to_thread(_settle_interrupted_indexes)
+    await asyncio.gather(_resume_enrichments(), _retry_failed_indexes(), _backfill_local_embeddings())
 
 
 def _decide_enrichment(book_id: str, book: Book) -> bool:

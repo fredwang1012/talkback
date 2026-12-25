@@ -38,9 +38,7 @@ async def lifespan(_: FastAPI):
     await asyncio.to_thread(users.migrate_on_startup)  # PER_USER only; never raises
     await gemini.resolve()   # GCP_PROJECT + GEMINI_API_KEY: the ADC probe runs here, off the loop (app/gemini.py)
     task = asyncio.create_task(asyncio.to_thread(_warm_up))
-    resume = asyncio.create_task(processing._resume_enrichments())   # no job survives a restart: pick up the interrupted ones
-    reindex = asyncio.create_task(processing._retry_failed_indexes())   # Vertex indexes a transient error left in state "error"
-    backfill = asyncio.create_task(processing._backfill_local_embeddings())   # local: e5 vectors for books that have none yet
+    jobs = asyncio.create_task(processing.run_startup_jobs())   # no job survives a restart: pick up what was interrupted
     orphans = None
     if settings.retrieval_backend == "vertex":   # datapoints a delete could not remove: retried, paced, in the background
         from .gcp import orphans as vertex_orphans
@@ -49,9 +47,7 @@ async def lifespan(_: FastAPI):
     if orphans is not None:
         orphans.cancel()
     task.cancel()
-    resume.cancel()
-    reindex.cancel()
-    backfill.cancel()
+    jobs.cancel()
 
 
 app = FastAPI(title="Talkback", lifespan=lifespan, dependencies=[Depends(users.bind_identity)])
