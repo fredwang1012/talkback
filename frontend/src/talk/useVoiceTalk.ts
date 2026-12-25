@@ -164,6 +164,8 @@ export function useVoiceTalk({ conversationId, enabled, speakerId, voiceFor, hea
   const controller = useRef<TalkController | null>(null);
   const [replayable, setReplayable] = useState<ReadonlySet<number>>(new Set());
   const [replayingId, setReplayingId] = useState<number | null>(null);
+  const floor = useRef(0);   // bumped by whatever starts a voice (a question, a replay, a recap): see narrate
+  const cleared = useRef(0); // bumped by "Clear chat"
   const replayStore = useRef(createReplayStore(undefined, () => setReplayable(new Set(replayStore.current.ids()))));
   const replayIdRef = useRef(0);
   const replayer = useRef<ReturnType<typeof createReplayPlayer> | null>(null);
@@ -364,6 +366,7 @@ export function useVoiceTalk({ conversationId, enabled, speakerId, voiceFor, hea
       // the routed speaker is current at once (the question's bubble, the answer's voice and face), before React re-renders
       onRoute: (id) => { latest.current.speakerId = id; latest.current.onRoute?.(id); },
       onTranscript: (text) => {
+        floor.current++; // a new question has the floor: a recap still loading is shown when it arrives, not read over the answer
         lastQuestion = text;
         setQuestion(text); setLanguage(detectLanguage(text));
         setMessages((m) => addQuestion(m, text, latest.current.speakerId, via.current));
@@ -427,7 +430,7 @@ export function useVoiceTalk({ conversationId, enabled, speakerId, voiceFor, hea
       setHandsFreeState(on);
       void c.setHandsFree(on).then(() => { if (!c.isHandsFree) setHandsFreeState(false); }); // the mic was refused: back off
     }, []),
-    pttDown: useCallback(() => { void controller.current?.pttDown(); }, []),
+    pttDown: useCallback(() => { floor.current++; void controller.current?.pttDown(); }, []),
     pttUp: useCallback(() => { void controller.current?.pttUp(); }, []),
     messages,
     ask: useCallback((text: string) => {
@@ -436,7 +439,7 @@ export function useVoiceTalk({ conversationId, enabled, speakerId, voiceFor, hea
       via.current = "voice"; // an ignored (empty) ask must not label the next spoken question as typed
     }, []),
     stop: useCallback(() => { void controller.current?.stop(); narration.current?.stop(); }, []),
-    clearMessages: useCallback(() => { controller.current?.endQuiz(); void controller.current?.stop(); replayer.current?.stop(); narration.current?.reset(); replayStore.current.clear(); clientRef.current?.resetConversation(); setMessages(() => []); }, [setMessages]),
+    clearMessages: useCallback(() => { floor.current++; cleared.current++; controller.current?.endQuiz(); void controller.current?.stop(); replayer.current?.stop(); narration.current?.reset(); replayStore.current.clear(); clientRef.current?.resetConversation(); setMessages(() => []); }, [setMessages]),
     replayable: playable, liveId,
     replayingId: narratingKey !== null ? Number(narratingKey) : replayingId ?? (liveId !== null && !livePaused ? liveId : null),
     isPaused: (id: number) => {
@@ -451,6 +454,8 @@ export function useVoiceTalk({ conversationId, enabled, speakerId, voiceFor, hea
       replayer.current?.stop();
       narration.current?.stop();
       const chat = chatIdRef.current;
+      const mine = ++floor.current; // this recap has the floor until a question, a replay or another recap takes it
+      const before = cleared.current;
       let id = 0;
       setMessages((m) => { const next = addNarration(m, heading); id = next[next.length - 1].id; return next; });
       let r: Narration;
@@ -460,11 +465,15 @@ export function useVoiceTalk({ conversationId, enabled, speakerId, voiceFor, hea
         return;
       }
       if (chatIdRef.current !== chat) return; // another conversation is open now: this chat is not on screen
+      if (cleared.current !== before) return; // the chat was cleared while it loaded: the recap is not on screen either
       const text = r.text.trim();
       setMessages((m) => fillNarration(m, id, text || (r.empty ?? "Nothing to recap yet — keep reading."), r.heading, !text));
-      if (text && narratorVoiceRef.current && enabledRef.current) narration.current?.restart(String(id), speechParts(text));
+      // read aloud only when nothing else took the floor meanwhile (one voice at a time): a question asked, a reply
+      // replayed or a newer recap since then leaves this one on screen with its play button
+      if (text && narratorVoiceRef.current && enabledRef.current && floor.current === mine) narration.current?.restart(String(id), speechParts(text));
     }, [setMessages]),
     replay: useCallback((id: number) => {
+      floor.current++;
       const msg = msgs.current.find((x) => x.id === id);
       const c = controller.current;
       if (c && id === liveMsgId()) { // the answer being spoken: pause / resume it in place

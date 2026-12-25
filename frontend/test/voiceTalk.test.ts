@@ -260,6 +260,43 @@ describe("a recap asked for by voice: one voice at a time", () => {
     expect(voiced).toEqual([]);
   });
 
+  it("a recap that arrives after Clear chat is neither shown nor read aloud", async () => {
+    const b = book(false);
+    await mount({ retrieve: notes(), ...b.host });
+    let arrive!: (n: { text: string }) => void;
+    await act(async () => { void latest.narrate("Last chapter", () => new Promise((r) => { arrive = r; })); await flush(); });
+    expect(latest.messages.map((m) => m.role)).toEqual(["narrator"]);
+    await act(async () => { latest.clearMessages(); await flush(); });
+    await act(async () => { arrive({ text: "Alice fell down the hole." }); await flush(); });
+    expect(latest.messages).toEqual([]);
+    expect(voiced).toEqual([]);
+  });
+
+  it("a recap that arrives after Clear chat never lands in the next question's bubble", async () => {
+    const b = book(false);
+    await mount({ retrieve: notes(), ...b.host }, "gemini");
+    let arrive!: (n: { text: string }) => void;
+    await act(async () => { void latest.narrate("Last chapter", () => new Promise((r) => { arrive = r; })); await flush(); });
+    await act(async () => { latest.clearMessages(); await flush(); });
+    await act(async () => { latest.ask("Who is Alice?"); await flush(); }); // ids start again at 1 after a clear
+    await act(async () => { arrive({ text: "Alice fell down the hole." }); await flush(); });
+    expect(latest.messages.find((m) => m.role === "user")?.text).toBe("Who is Alice?");
+    expect(latest.messages.some((m) => m.text.includes("Alice fell"))).toBe(false);
+    expect(voiced).not.toContain("Alice fell down the hole.");
+  });
+
+  it("a recap that arrives while a new question is being answered is shown, not read over the answer", async () => {
+    const b = book(false);
+    await mount({ retrieve: notes(), ...b.host });
+    let arrive!: (n: { text: string }) => void;
+    await act(async () => { void latest.narrate("Last chapter", () => new Promise((r) => { arrive = r; })); await flush(); });
+    await act(async () => { latest.ask("Who is Alice?"); await flush(); });
+    expect(latest.state).toBe("answering");
+    await act(async () => { arrive({ text: "Alice fell down the hole." }); await flush(); });
+    expect(latest.messages.find((m) => m.role === "narrator")?.text).toBe("Alice fell down the hole."); // on screen, with its play button
+    expect(voiced).toEqual([]); // one voice at a time: the answer has the floor
+  });
+
   it("a recap picked from the menu during an answer does not start the book under the narrator", async () => {
     const b = book();
     await mount({ retrieve: notes(), ...b.host });
