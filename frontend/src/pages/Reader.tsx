@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getAccessToken, setAccessToken } from "../accessToken";
 import {
   avatarUrl, fetchAvatars, fetchBook, fetchCast, fetchFaces, fetchHealth, fetchTranslatedTts, fetchTranslation, fetchTts, fetchVoices, speak,
-  fetchScopedRecap,
+  fetchScopedRecap, BookChangedError,
   type Book, type Cast, type Face, type Health,
 } from "../api";
 import {
@@ -42,8 +42,8 @@ import { DebugDrawer } from "../ui/DebugDrawer";
 import { useLiveFace } from "../talk/useLiveFace";
 import { debugEnabled } from "../ui/debugFlag";
 import {
-  clampIndex, flattenChunks, loadPosition, loadReadCaptions, nextChunk as nextToRead, readerPara, saveReadCaptions, savePosition,
-  silentDurationMs,
+  clampIndex, flattenChunks, loadPosition, loadReadCaptions, nextChunk as nextToRead, placeOf, readerPara, saveReadCaptions, savePosition,
+  silentDurationMs, type FlatChunk,
 } from "../reader/position";
 
 const SPEEDS = [0.75, 1, 1.25, 1.5];
@@ -120,7 +120,7 @@ export default function Reader({ bookId }: { bookId: string }) {
     fetchBook(bookId).then((b) => {
       setBook(b);
       const flat = flattenChunks(b);
-      const saved = demo ? firstChunkAtOrAfter(flat, DEMO_START_PARA) : loadPosition(b.id, flat.length); // an index into `flat`
+      const saved = demo ? firstChunkAtOrAfter(flat, DEMO_START_PARA) : loadPosition(b.id, flat.length, flat); // an index into `flat`
       const s = loadBilingual(b.id);
       setBi(s);
       setIndex(s.mode === "off" ? saved : remapIndex(flat, readingChunks(b, s), saved));
@@ -141,6 +141,51 @@ export default function Reader({ bookId }: { bookId: string }) {
 
   const baseChunks = useMemo(() => (book ? flattenChunks(book) : []), [book]);
   const chunks = useMemo(() => (book ? readingChunks(book, bi) : []), [book, bi]);
+  const chunksRef = useRef<FlatChunk[]>(chunks);
+  chunksRef.current = chunks;
+  const biRef = useRef(bi);
+  biRef.current = bi;
+
+  // The book was processed again while it is open (the dialogue split landed, a chunk-rule upgrade ran): its chunks
+  // were rebuilt, so the ids this page holds mean other text and the server refuses them (BookChangedError). The book
+  // is loaded again and the reader stays on its sentence. A sentence being read is not cut off: the refusal usually
+  // comes from the audio fetched ahead, so the new book is put in place when that sentence ends, and reading goes on.
+  const bookReload = useRef({ busy: false, at: 0, next: null as Book | null, during: -1, reading: false, resume: false, old: null as ReaderEngine | null });
+  const applyReload = useCallback(() => {
+    const r = bookReload.current;
+    const b = r.next;
+    if (!b) return;
+    const snap = engineRef.current?.snapshot();
+    if (snap && (snap.state === "playing" || snap.state === "loading") && snap.index === r.during) return; // the sentence being read finishes first
+    r.next = null;
+    const old = chunksRef.current[snap?.index ?? indexRef.current];
+    const flat = flattenChunks(b);
+    const at = remapIndex(flat, readingChunks(b, biRef.current), old ? placeOf(flat, old) : 0);
+    r.resume = snap ? snap.state === "playing" || snap.state === "loading" || (snap.state === "error" && r.reading) : false;
+    // the engine of the old chunks is done: what it still reports (the refused request's error, its old index) must
+    // not undo the new place, and it must not start another of its sentences before it is replaced
+    r.old = engineRef.current;
+    r.old?.pause();
+    indexRef.current = at;
+    setIndex(at);
+    setAudioError(null);
+    asked.current.clear(); // translations are kept per chunk of a paragraph: they are asked for again
+    setPieces({});
+    setBook(b);
+  }, []);
+  const bookChanged = useCallback((refused: FlatChunk) => {
+    const r = bookReload.current;
+    if (r.busy || r.next || Date.now() - r.at < 15000) return; // one reload at a time, and never a loop of them
+    r.busy = true;
+    r.at = Date.now();
+    const snap = engineRef.current?.snapshot();
+    r.reading = snap?.state === "playing" || snap?.state === "loading";
+    // refused for the sentence being read (or loaded) itself: nothing to wait for
+    r.during = snap && r.reading && chunksRef.current[snap.index] !== refused ? snap.index : -1;
+    fetchBook(bookId).then((b) => { r.next = b; applyReload(); })
+      .catch(() => { /* the refusal's own message stays on screen: it says to open the book again */ })
+      .finally(() => { r.busy = false; });
+  }, [bookId, applyReload]);
   const para = readerPara(chunks, index);
   const last = chunks.length - 1;
   const needsCode = !!health?.access_required && !code;
@@ -151,14 +196,22 @@ export default function Reader({ bookId }: { bookId: string }) {
     if (!book || !audioAvailable || chunks.length === 0) return;
     const engine = new ReaderEngine(chunks, {
       fetchTts: async (chunk, voice, speedTag) => {
-        if (chunk.translation) { // bilingual reading: the chunk's translation, in the same voice
-          const t = await fetchTranslatedTts(book.id, chunk.translation.of, chunk.translation.lang, voice, demo, speedTag);
-          if (!t.cached) spend.addTts(t.text.length);
-          return t;
+        // the request says which part of the paragraph this page shows for the chunk: a book processed again since
+        // it was opened is refused (never the audio of other text) and loaded again
+        const span = { char_start: chunk.char_start, char_end: chunk.char_end };
+        try {
+          if (chunk.translation) { // bilingual reading: the chunk's translation, in the same voice
+            const t = await fetchTranslatedTts(book.id, chunk.translation.of, chunk.translation.lang, voice, demo, speedTag, span);
+            if (!t.cached) spend.addTts(t.text.length);
+            return t;
+          }
+          const r = await fetchTts(book.id, chunk.id, voice, demo, speedTag, span); // demo: pre-rendered only
+          if (!r.cached) spend.addTts(chunk.tts_text.length); // only freshly synthesised speech costs money
+          return r;
+        } catch (e) {
+          if (e instanceof BookChangedError) bookChanged(chunk);
+          throw e;
         }
-        const r = await fetchTts(book.id, chunk.id, voice, demo, speedTag); // demo: pre-rendered only
-        if (!r.cached) spend.addTts(chunk.tts_text.length); // only freshly synthesised speech costs money
-        return r;
       },
       createAudio: (url) => new Audio(url) as unknown as AudioLike, // the engine only assigns a plain onended callback
       sync: readSync.current as FaceSync,
@@ -167,12 +220,15 @@ export default function Reader({ bookId }: { bookId: string }) {
     engine.setSpeed(speedRef.current.speed, speedRef.current.tag); // a rebuilt engine keeps the speed (and tag) the UI shows
     engine.setSkipCaptions(!readCaptionsRef.current);
     const off = engine.on((s) => {
+      if (bookReload.current.old === engine) return; // replaced by a reloaded book
       setIndex(s.index);
       setPlaying(s.state === "playing" || s.state === "loading");
       setLoading(s.state === "loading");
       setAudioError(s.state === "error" ? s.error : null);
       setAudioNotice(s.state === "paused" ? s.error : null);
+      applyReload(); // a book loaded again waits for the sentence being read to end
     });
+    if (bookReload.current.resume) { bookReload.current.resume = false; engine.play(); } // it was reading when the book changed
     const meter = new AudioLevelMeter();
     meterRef.current = meter;
     let speech = SPEECH_IDLE, last = performance.now();
@@ -202,7 +258,7 @@ export default function Reader({ bookId }: { bookId: string }) {
       cancelAnimationFrame(raf); off(); engine.dispose(); engineRef.current = null; setWord(null);
       meter.dispose(); meterRef.current = null; levelRef.current = 0; setReadSpeaking(false);
     };
-  }, [book, chunks, audioAvailable, demo]);
+  }, [book, chunks, audioAvailable, demo, bookChanged, applyReload]);
 
 
   const readingVoiceFor = (id: string) => (book ? castVoice(book, cast, id) : "marcus");
@@ -369,7 +425,12 @@ export default function Reader({ bookId }: { bookId: string }) {
   }, []);
 
   // the saved position is an index into the book's own chunk list, whatever the second-language mode
-  useEffect(() => { if (book && !demo) savePosition(book.id, remapIndex(chunks, baseChunks, index)); }, [book, index, demo, chunks, baseChunks]);
+  // (with the chunk's paragraph and offset, so the place survives a book whose chunks are rebuilt: position.ts)
+  useEffect(() => {
+    if (!book || demo) return;
+    const at = remapIndex(chunks, baseChunks, index);
+    savePosition(book.id, at, baseChunks[at]);
+  }, [book, index, demo, chunks, baseChunks]);
 
   useEffect(() => { asked.current.clear(); setPieces({}); setTrError(null); }, [bookId]);
   // bilingual reading: translate only the paragraphs about to be read (the TTS prefetch window), never the whole book

@@ -164,15 +164,34 @@ export type WordTiming = { start: number; end: number; char_start: number; char_
 export type TtsResponse = { chunk_id: string; voice: string; audio_url: string; timestamps: WordTiming[] | null; cached: boolean };
 
 /** Throws an Error carrying the server's readable message (e.g. a missing key or a billing refusal). */
-export async function fetchTts(bookId: string, chunkId: string, voiceOverride?: string, cachedOnly = false, speed?: string | null): Promise<TtsResponse> {
+/** The book's chunks were rebuilt after this page loaded it (the dialogue split landed, or a chunk-rule upgrade): the
+ * chunk the page asked for is other text now. The reader loads the book again and goes on at the same sentence. */
+export class BookChangedError extends Error {}
+
+/** The part of its paragraph a chunk shows on this page; the server refuses the request when the book disagrees. */
+export type ChunkSpan = { char_start: number; char_end: number };
+
+/** The error of a failed request: the server's `detail` when it is text, a changed book as BookChangedError. */
+function requestError(status: number, detail: unknown, what: string): Error {
+  if (typeof detail === "string") return new Error(detail);
+  const d = detail as { code?: unknown; message?: unknown } | null | undefined;
+  const message = typeof d?.message === "string" ? d.message : `${what} failed (${status})`;
+  return d?.code === "book_changed" ? new BookChangedError(message) : new Error(message);
+}
+
+export async function fetchTts(bookId: string, chunkId: string, voiceOverride?: string, cachedOnly = false, speed?: string | null,
+  span?: ChunkSpan): Promise<TtsResponse> {
   const res = await timedFetch("/api/tts", {
     method: "POST",
     headers: { "Content-Type": "application/json", ...authHeaders() },
-    body: JSON.stringify({ book_id: bookId, chunk_id: chunkId, voice_override: voiceOverride ?? null, cached_only: cachedOnly, ...(speed ? { speed } : {}) }),
+    body: JSON.stringify({
+      book_id: bookId, chunk_id: chunkId, voice_override: voiceOverride ?? null, cached_only: cachedOnly, ...(speed ? { speed } : {}),
+      ...(span ? { char_start: span.char_start, char_end: span.char_end } : {}),
+    }),
   }, 60000); // a cache miss synthesises speech, which can take a while
   if (!res.ok) {
-    const detail = await res.json().then((j: { detail?: string }) => j.detail).catch(() => undefined);
-    throw new Error(detail ?? `Audio request failed (${res.status})`);
+    const detail = await res.json().then((j: { detail?: unknown }) => j.detail).catch(() => undefined);
+    throw requestError(res.status, detail, "Audio request");
   }
   return res.json() as Promise<TtsResponse>;
 }
@@ -186,8 +205,8 @@ async function postJson<T>(path: string, body: unknown, timeoutMs: number, what:
     body: JSON.stringify(body),
   }, timeoutMs);
   if (!res.ok) {
-    const detail = await res.json().then((j: { detail?: string }) => j.detail).catch(() => undefined);
-    throw new Error(typeof detail === "string" ? detail : `${what} failed (${res.status})`);
+    const detail = await res.json().then((j: { detail?: unknown }) => j.detail).catch(() => undefined);
+    throw requestError(res.status, detail, what);
   }
   return res.json() as Promise<T>;
 }
@@ -199,10 +218,11 @@ export function fetchTranslation(bookId: string, para: number, language: string)
 
 /** A chunk's translation read aloud in the chunk's own voice (no word timestamps: the piece is lit as a whole). */
 export function fetchTranslatedTts(bookId: string, chunkId: string, language: string, voiceOverride?: string,
-  cachedOnly = false, speed?: string | null): Promise<TtsResponse & { text: string }> {
+  cachedOnly = false, speed?: string | null, span?: ChunkSpan): Promise<TtsResponse & { text: string }> {
   return postJson("/api/tts/translated", {
     book_id: bookId, chunk_id: chunkId, language, voice_override: voiceOverride ?? null, cached_only: cachedOnly,
     ...(speed ? { speed } : {}),
+    ...(span ? { char_start: span.char_start, char_end: span.char_end } : {}),
   }, 90000, "Audio request");
 }
 

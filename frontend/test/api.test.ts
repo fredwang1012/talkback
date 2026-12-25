@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { enrichDoneNote, indexingLabel, pollIndexing, fetchBooks, pollBookStatus, pollEnrichment, startEnrichment, timedFetch, uploadBook } from "../src/api";
+import { BookChangedError, fetchTranslatedTts, fetchTts, enrichDoneNote, indexingLabel, pollIndexing, fetchBooks, pollBookStatus, pollEnrichment, startEnrichment, timedFetch, uploadBook } from "../src/api";
 import { setAccessToken } from "../src/accessToken";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
@@ -183,5 +183,34 @@ describe("enrichDoneNote", () => {
   });
   it("keeps the success wording otherwise", () => {
     expect(enrichDoneNote({ status: "done", message: "Characters, recap and search are ready." })).toBe("characters, voices and recap are ready");
+  });
+});
+
+describe("reading a book that was processed again", () => {
+  const changed = () => new Response(JSON.stringify({ detail: { code: "book_changed", message: "This book was processed again since you opened it." } }), { status: 409 });
+
+  it("says which part of the paragraph the page shows for the chunk", async () => {
+    const fetchMock = vi.fn(async (_u: string, _i?: RequestInit) => new Response(JSON.stringify({ audio_url: "/m/a.mp3", timestamps: null, cached: true }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await fetchTts("b", "p3c1", undefined, false, null, { char_start: 40, char_end: 90 });
+    expect(JSON.parse(fetchMock.mock.calls[0][1]!.body as string)).toMatchObject({ chunk_id: "p3c1", char_start: 40, char_end: 90 });
+    await fetchTranslatedTts("b", "p3c1", "spa", undefined, false, null, { char_start: 40, char_end: 90 });
+    expect(JSON.parse(fetchMock.mock.calls[1][1]!.body as string)).toMatchObject({ chunk_id: "p3c1", language: "spa", char_start: 40, char_end: 90 });
+  });
+
+  it("reports a changed book as such, with a readable message", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => changed()));
+    const e = await fetchTts("b", "p3c1", undefined, false, null, { char_start: 40, char_end: 90 }).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(BookChangedError);
+    expect((e as Error).message).toContain("processed again");
+    const t = await fetchTranslatedTts("b", "p3c1", "spa", undefined, false, null, { char_start: 40, char_end: 90 }).catch((x: unknown) => x);
+    expect(t).toBeInstanceOf(BookChangedError);
+  });
+
+  it("keeps a plain 409 (a line that is not pre-rendered) an ordinary error", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ detail: "This line is not pre-rendered yet." }), { status: 409 })));
+    const e = await fetchTts("demo", "p0c0", undefined, true).catch((x: unknown) => x);
+    expect(e).not.toBeInstanceOf(BookChangedError);
+    expect((e as Error).message).toContain("not pre-rendered");
   });
 });

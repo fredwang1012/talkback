@@ -55,19 +55,47 @@ export function silentDurationMs(chunk: FlatChunk, speed: number): number {
 
 const key = (bookId: string) => `talkback:pos:${bookId}`;
 
-export function loadPosition(bookId: string, length: number): number {
+/**
+ * The chunk that reads the text at `char_start` of paragraph `para`: where the reader is after the book's chunks were
+ * rebuilt (the dialogue split, equation reading and a chunk-rule upgrade all re-chunk a book, so an index or a chunk
+ * id from before points at other text). Never ahead of that paragraph (spoilers): a paragraph with nothing to read
+ * any more gives the last chunk before it.
+ */
+export function placeOf(chunks: FlatChunk[], at: { para: number; char_start: number }): number {
+  let best = -1;
+  for (let i = 0; i < chunks.length; i++) {
+    const c = chunks[i];
+    if (c.para > at.para) break;
+    if (c.para < at.para) { best = i; continue; } // the last chunk before the paragraph, until one in it is found
+    if (best < 0 || chunks[best].para < at.para || c.char_start <= at.char_start) best = i;
+  }
+  return Math.max(0, best);
+}
+
+/**
+ * The saved place as an index into `chunks`. It is stored as "index:paragraph:char_start": when the chunk at the
+ * index is no longer that part of that paragraph, the place is found again by paragraph and offset. A position
+ * saved by an older page (a bare index) is used as it is.
+ */
+export function loadPosition(bookId: string, length: number, chunks?: FlatChunk[]): number {
   try {
     const raw = localStorage.getItem(key(bookId));
-    const n = raw === null ? 0 : Number.parseInt(raw, 10);
-    return Number.isFinite(n) ? clampIndex(n, length) : 0;
+    const [n, para, start] = (raw ?? "0").split(":").map((x) => Number.parseInt(x, 10));
+    if (!Number.isFinite(n)) return 0;
+    if (chunks && Number.isFinite(para) && Number.isFinite(start)) {
+      const c = chunks[n];
+      if (!c || c.para !== para || c.char_start !== start) return placeOf(chunks, { para, char_start: start });
+    }
+    return clampIndex(n, length);
   } catch {
     return 0;
   }
 }
 
-export function savePosition(bookId: string, index: number): void {
+/** `chunk`: the chunk at `index`, so the place survives a re-chunked book (an older page still reads the index). */
+export function savePosition(bookId: string, index: number, chunk?: FlatChunk): void {
   try {
-    localStorage.setItem(key(bookId), String(index));
+    localStorage.setItem(key(bookId), chunk ? `${index}:${chunk.para}:${chunk.char_start}` : String(index));
   } catch {
     /* storage can be blocked; the reader still works without it */
   }
