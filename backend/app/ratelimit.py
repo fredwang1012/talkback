@@ -25,6 +25,12 @@ class TokenBucket:
         self._state[key] = (tokens - 1, now)
         return True
 
+    def refund(self, key: str) -> None:
+        """Give back the token `allow` just took: the request was turned away for a reason that is not the caller's."""
+        if key in self._state:
+            tokens, last = self._state[key]
+            self._state[key] = (min(self.capacity, tokens + 1), last)
+
 
 def client_ip(request: Request) -> str:
     """Peer address. With TRUST_PROXY (Cloud Run is the only ingress) use the right-most X-Forwarded-For entry:

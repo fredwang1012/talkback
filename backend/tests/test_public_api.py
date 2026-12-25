@@ -482,3 +482,14 @@ def test_a_trailing_newline_does_not_reach_a_public_route(pub):
     big = b"x" * (public_api.ANSWER_BODY_LIMIT + 1)
     r = pub.post("/api/public/answer%0A", content=big, headers={"content-type": "application/json"})
     assert r.status_code == 404
+
+
+def test_a_busy_answer_does_not_use_up_the_hourly_book(pub, monkeypatch):
+    """"Busy; try again in a minute" must leave the one book per hour: a clone retries every ten seconds."""
+    monkeypatch.setattr(public_api, "enrich_bucket", TokenBucket(1, 3600))
+    monkeypatch.setattr(public_api, "MAX_RUNNING_JOBS", 0)
+    for _ in range(3):
+        assert pub.post("/api/public/enrich", json=enrich_body()).json()["code"] == "busy"
+    monkeypatch.setattr(public_api, "MAX_RUNNING_JOBS", 4)
+    assert pub.post("/api/public/enrich", json=enrich_body()).status_code == 202
+    assert pub.post("/api/public/enrich", json=enrich_body()).json()["code"] == "rate"   # a started book does count

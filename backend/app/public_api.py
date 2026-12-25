@@ -741,6 +741,7 @@ async def start_enrich(req: EnrichRequest, request: Request):
     if spend.total_usd() + _reserved_usd() + est > settings.public_total_cap_usd:
         raise PublicError(402, "cap", MSG_TOTAL_CAP)
     if _running() >= MAX_RUNNING_JOBS:
+        enrich_bucket.refund(client_key(request))   # a clone waits and asks again: keep its book of the hour
         raise PublicError(429, "busy", "The processing service is busy; try again in a minute.")
     ip = client_key(request)
     if not ip_budget.charge(ip, est):
@@ -1000,8 +1001,10 @@ async def start_equations(req: EqStart, request: Request):
     if spend.total_usd() + _reserved_usd() + est > settings.public_total_cap_usd:
         raise PublicError(402, "cap", MSG_TOTAL_CAP)
     if sum(1 for t in _tickets.values() if t.ip == ip) >= MAX_TICKETS_PER_IP:
+        eq_start_bucket.refund(ip)
         raise PublicError(429, "ticket_open", "Your address already has equations in progress; try again later.")
     if len(_tickets) >= MAX_TICKETS:
+        eq_start_bucket.refund(ip)
         raise PublicError(429, "busy", "The processing service is busy; try again in a minute.")
     if not ip_budget.charge(ip, est):
         raise PublicError(402, "ip_cap", MSG_IP_CAP)
