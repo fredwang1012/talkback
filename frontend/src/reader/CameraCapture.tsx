@@ -9,8 +9,12 @@ export default function CameraCapture({ onUse }: { onUse: (file: File) => void }
   const video = useRef<HTMLVideoElement | null>(null);
   const stream = useRef<MediaStream | null>(null);
   const alive = useRef(true);
+  // Which request for the camera is the current one: the permission prompt can be answered long after Cancel (or after
+  // a second "Take photo"), and a camera that arrives for an older request is switched off at once.
+  const asked = useRef(0);
 
   function stop() {
+    asked.current++;
     stopStream(stream.current);
     stream.current = null;
   }
@@ -25,12 +29,14 @@ export default function CameraCapture({ onUse }: { onUse: (file: File) => void }
     setError(null);
     setShot(null);
     setOpen(true);
+    const mine = asked.current;
     try {
       const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } });
-      if (!alive.current) { stopStream(s); return; }
+      if (!alive.current || mine !== asked.current) { stopStream(s); return; }
       stream.current = s;
       if (video.current) { video.current.srcObject = s; void video.current.play?.()?.catch(() => {}); }
     } catch (e) {
+      if (mine !== asked.current) return; // an older request: its refusal is not this one's
       setOpen(false);
       setError(cameraErrorMessage(e));
     }
