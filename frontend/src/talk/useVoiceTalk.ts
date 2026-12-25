@@ -261,6 +261,16 @@ export function useVoiceTalk({ conversationId, enabled, speakerId, voiceFor, hea
       answerEmotion.clear();
       answerLang = answerLanguage([...priorTurns(msgs.current, speaker).filter((t) => t.role === "user").map((t) => t.text), lastQuestion], languageRef.current);
     };
+    /** Voice one answer sentence and keep it for replay in the place it has in the answer: sentences are voiced a few
+     * at a time, and a short one is often ready before the longer one in front of it. */
+    const voiced = async <T,>(text: string, make: () => Promise<{ clip: Clip; out: T }>): Promise<T> => {
+      const keep = answerMsgId !== undefined ? replayStore.current.reserveSentence(answerMsgId, text) : null;
+      try {
+        const { clip, out } = await make();
+        keep?.(clip);
+        return out;
+      } catch (e) { keep?.(null); throw e; }
+    };
     const client = new TalkClient({
       tokenProvider: fetchRealtimeKey,
       tools: toolsNow(),
@@ -270,19 +280,17 @@ export function useVoiceTalk({ conversationId, enabled, speakerId, voiceFor, hea
       ...(viaGemini ? {} : {
         // text mode (B1): each sentence through /api/speak (emotion tag, the speaker's voice, the answer's language) and
         // its lip-sync clip on the face shown; the same sentence player, start gate and face sync as the Gemini path
-        createSpeaker: (onPlaying: (on: boolean) => void) => createRoutedSpeaker(() => liveRef.current, (face) => createLiveSpeaker(async (text) => {
+        createSpeaker: (onPlaying: (on: boolean) => void) => createRoutedSpeaker(() => liveRef.current, (face) => createLiveSpeaker((text) => voiced(text, async () => {
           const r = await speak(text, answerVoice, answerEmotion.get(text), answerLang);
           if (!r.cached) spend.addTts(text.length);
-          if (answerMsgId !== undefined) replayStore.current.addSentence(answerMsgId, text, { audio_url: r.audio_url });
-          return r.audio_url;
-        }, face, { onPlaying: (on: boolean) => { gate.playing(on); onPlaying(on); } }), createSentenceSpeaker(async (text) => {
+          return { clip: { audio_url: r.audio_url }, out: r.audio_url };
+        }), face, { onPlaying: (on: boolean) => { gate.playing(on); onPlaying(on); } }), createSentenceSpeaker((text) => voiced(text, async () => {
           const voice = answerVoice;
           const r = await speak(text, voice, answerEmotion.get(text), answerLang);
           if (!r.cached) spend.addTts(text.length);
           const clip = lipSyncClip(r.audio_url, voice, answerFaceId);
-          if (answerMsgId !== undefined) replayStore.current.addSentence(answerMsgId, text, clip);
-          return clip;
-        }, undefined, { sync: faceSync.current as FaceSync, onPlaying: (on: boolean) => { gate.playing(on); onPlaying(on); }, onTiming: logTiming })),
+          return { clip, out: clip };
+        }), undefined, { sync: faceSync.current as FaceSync, onPlaying: (on: boolean) => { gate.playing(on); onPlaying(on); }, onTiming: logTiming })),
         onSentence: (text: string, emotion: string | null, first: boolean) => {
           if (first) startAnswer(talk?.answerSpeaker ?? latest.current.speakerId); // #79: a group round's current character
           answerEmotion.note(text, emotion ?? undefined);
@@ -318,19 +326,17 @@ export function useVoiceTalk({ conversationId, enabled, speakerId, voiceFor, hea
           startAnswer(speaker);
           return (latest.current.answer as AnswerStream)(query, para, speaker, (t, emotion) => { answerEmotion.note(t, emotion); const id = answerMsgId; setMessages((m) => appendSentenceTo(m, id, t)); onSentence(t); }, signal, historyOf(speaker), (s) => setMessages((m) => setSources(m, s)));
         },
-        speaker: createRoutedSpeaker(() => liveRef.current, (face) => createLiveSpeaker(async (text) => {
+        speaker: createRoutedSpeaker(() => liveRef.current, (face) => createLiveSpeaker((text) => voiced(text, async () => {
           const r = await speak(text, answerVoice, answerEmotion.get(text), answerLang);
-          if (answerMsgId !== undefined) replayStore.current.addSentence(answerMsgId, text, { audio_url: r.audio_url });
-          return r.audio_url;
-        }, face, { onPlaying: gate.playing }), createSentenceSpeaker(async (text) => {
+          return { clip: { audio_url: r.audio_url }, out: r.audio_url };
+        }), face, { onPlaying: gate.playing }), createSentenceSpeaker((text) => voiced(text, async () => {
           const voice = answerVoice;
           // always lip-synced when a face is shown (#92, any face since #113): the first word waits (bounded) until
           // this clip can start with it from 0 (start gate: sentencePlayer, faceSync). A non-English answer is voiced
           // in its language (#135; its TTS has no word timestamps, which answers never needed)
           const clip = await answerClip(speak, text, voice, { emotion: answerEmotion.get(text), language: answerLang, faceId: answerFaceId });
-          if (answerMsgId !== undefined) replayStore.current.addSentence(answerMsgId, text, clip);
-          return clip;
-        }, undefined, { sync: faceSync.current as FaceSync, onPlaying: gate.playing, onTiming: logTiming })),
+          return { clip, out: clip };
+        }), undefined, { sync: faceSync.current as FaceSync, onPlaying: gate.playing, onTiming: logTiming })),
       } : {}),
       voiceFor: (id) => latest.current.voiceFor(id),
       // only with a tool runner: without one the controller has no tools at all, so where the answer is written

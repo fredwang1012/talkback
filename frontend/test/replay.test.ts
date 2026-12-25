@@ -22,6 +22,50 @@ describe("replay store", () => {
   });
 });
 
+describe("replay order", () => {
+  it("keeps the order of the answer when a later, shorter sentence is ready first", () => {
+    const s = createReplayStore();
+    const long = s.reserveSentence(1, "a long first sentence");
+    const short = s.reserveSentence(1, "Yes.");
+    expect(s.has(1)).toBe(false); // nothing is voiced yet: no replay is offered
+    expect(s.ids()).toEqual([]);
+    short(clip);
+    expect((s.get(1) as any).parts.map((p: any) => p.text)).toEqual(["Yes."]);
+    long(clip);
+    expect((s.get(1) as any).parts.map((p: any) => p.text)).toEqual(["a long first sentence", "Yes."]);
+  });
+
+  it("leaves out a sentence that could not be voiced", () => {
+    const s = createReplayStore();
+    const a = s.reserveSentence(1, "a"); const b = s.reserveSentence(1, "b");
+    b(clip); a(null);
+    expect((s.get(1) as any).parts.map((p: any) => p.text)).toEqual(["b"]);
+  });
+
+  it("a clear drops what was still being voiced", () => {
+    const s = createReplayStore();
+    const a = s.reserveSentence(1, "a");
+    s.clear(); a(clip);
+    expect(s.ids()).toEqual([]);
+  });
+});
+
+describe("replaying PCM", () => {
+  it("a pause before the first sound does not end the replay", async () => {
+    vi.stubGlobal("URL", { createObjectURL: () => "blob:x", revokeObjectURL: () => {} });
+    let no: ((e: Error) => void) | null = null;
+    const audio = { onended: null, onerror: null, play: () => new Promise<void>((_, r) => { no = r; }), pause: () => no?.(Object.assign(new Error("interrupted"), { name: "AbortError" })) };
+    const r = runPcm(["AAAA"], () => audio as unknown as HTMLAudioElement);
+    let out = "pending";
+    void r.done.then(() => { out = "done"; }, () => { out = "failed"; });
+    r.pause!();
+    await new Promise((x) => setTimeout(x, 0));
+    expect(out).toBe("pending");
+    r.stop();
+    vi.unstubAllGlobals();
+  });
+});
+
 describe("pcmToWav", () => {
   it("writes a 24 kHz mono 16-bit header around the samples", () => {
     const b64 = btoa(String.fromCharCode(1, 0, 2, 0));
