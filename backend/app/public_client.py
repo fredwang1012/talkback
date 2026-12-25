@@ -233,7 +233,7 @@ def apply_result(book: Book, result: dict) -> None:
 
 
 async def _save(path: Path, book: Book) -> None:
-    await asyncio.to_thread(books.save_book, path, book)
+    await asyncio.to_thread(books.save_enriched, path, book)
 
 
 async def _local_fallback(book: Book, path: Path, note: str) -> None:
@@ -243,7 +243,7 @@ async def _local_fallback(book: Book, path: Path, note: str) -> None:
         for p in book.paragraphs:
             p.segments = narrator_only(p.text)
         pipeline.rebuild_chunks(book)
-        books.save_book(path, book)
+        books.save_enriched(path, book)
     await asyncio.to_thread(run)
 
 

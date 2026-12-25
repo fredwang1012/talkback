@@ -164,6 +164,8 @@ export interface TalkClientDeps {
 export class ConnectionLimitError extends Error {}
 /** The socket was dropped before it opened (a turn-mode change): openWithBackoff opens the next one at once. */
 class SupersededError extends Error {}
+/** close() was called while the session was still connecting: nothing is opened any more. */
+export class ClientClosedError extends Error { constructor() { super("The voice session was closed."); } }
 
 export type SessionOptions = { model?: string; turnDetection?: Record<string, unknown> | null; language?: string | null; textOutput?: boolean };
 
@@ -203,6 +205,7 @@ export class TalkClient implements TalkSession {
   private d: TalkClientDeps & { cancelWaitMs: number; voiceChangeWaitMs: number; backoffMs: number[] };
   private ws: SocketLike | null = null;
   private opening: Promise<void> | null = null; // the idempotency guard (React StrictMode opens two sockets otherwise)
+  private closed = false; // close() was called (the reader left, or the answer mode changed): this client opens nothing more
   private voice = "default";
   private player: PlayerLike;
   private mic: MicLike;
@@ -310,6 +313,7 @@ export class TalkClient implements TalkSession {
   // ---- connection --------------------------------------------------------------------------------------------
 
   ensureOpen(voice: string): Promise<void> {
+    if (this.closed) return Promise.reject(new ClientClosedError());
     this.applyModeChange(false); // a deferred mode change not made yet (#141): the session opened next has the right config
     if (this.isOpen) return voice === this.voice ? Promise.resolve() : this.setVoice(voice);
     if (this.opening) return this.opening;
@@ -323,11 +327,13 @@ export class TalkClient implements TalkSession {
       try {
         return await this.open(voice);
       } catch (e) {
+        if (this.closed) throw new ClientClosedError(); // never a retry or a replacement socket after close()
         if (e instanceof SupersededError) { attempt--; continue; } // dropped while connecting (a mode change): open the right one
         const wait = this.d.backoffMs[attempt];
         if (!(e instanceof ConnectionLimitError) || wait === undefined) throw e;
         this.d.onLog?.("info", "backoff", `Boson is at its connection limit; retrying in ${wait} ms`);
         await new Promise((r) => setTimeout(r, wait));
+        if (this.closed) throw new ClientClosedError();
       }
     }
   }
@@ -335,6 +341,8 @@ export class TalkClient implements TalkSession {
   private async open(voice: string): Promise<void> {
     await this.player.resume(); // must run inside the user gesture or the AudioContext stays suspended
     const key = await this.d.tokenProvider(); // a fresh ephemeral key for every connection, never cached
+    // closed while the key was on its way: a socket opened now would belong to nobody and stay open at Boson
+    if (this.closed) throw new ClientClosedError();
     await new Promise<void>((resolve, reject) => {
       let opened = false;
       const make = this.d.createSocket ?? ((url, protocols) => new WebSocket(url, protocols) as unknown as SocketLike);
@@ -482,6 +490,7 @@ export class TalkClient implements TalkSession {
   }
 
   close(): void {
+    this.closed = true;
     this.stopCaptionTimer();
     this.stopText();
     this.ws?.close(1000, "client disconnect");

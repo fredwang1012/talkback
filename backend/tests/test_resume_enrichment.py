@@ -345,3 +345,25 @@ def test_try_again_on_a_finished_book_just_reports_done(rig):
     r = rig.post(f"/api/books/{BID}/enrich")
     assert r.status_code == 202 and r.json()["enrich"]["status"] == "done"
     assert len(rig.fake.calls) == calls   # nothing ran
+
+
+def test_resume_does_not_pay_for_segmentation_again(rig):
+    """Interrupted in the summaries stage: the dialogue split (the biggest share of the cost) is already saved."""
+    stale(BID)
+
+    class Fail(FakeProvider):
+        async def complete(self, system, user, schema, *a):
+            if schema["title"] == "NoteResult":
+                raise KeyboardInterrupt
+            return await super().complete(system, user, schema, *a)
+    with pytest.raises(BaseException):
+        asyncio.run(pipeline.enrich_book(BID, lambda **f: None, llm=make_llm(Fail())))
+    before = saved(settings.data_dir, BID)
+    assert before.segmented and not before.summaries
+    ingest_upload.write_status(BID, "ready", enrich={"status": "running", "stage": "summaries"})
+    processing._upload_status.clear()
+    asyncio.run(processing._resume_enrichments())
+    after = saved(settings.data_dir, BID)
+    assert st(BID)["status"] == "done" and after.summaries
+    assert set(rig.fake.calls) == {"NoteResult"}
+    assert [p.segments for p in after.paragraphs] == [p.segments for p in before.paragraphs]

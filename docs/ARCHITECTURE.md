@@ -517,7 +517,7 @@ sequenceDiagram
   participant BA as Boson /v1/videos/stream (higgs-avatar)
 
   U->>E: Play at chunk i (flat list of TtsChunks)
-  E->>API: POST /api/tts {book_id, chunk_id, voice_override?, speed?}
+  E->>API: POST /api/tts {book_id, chunk_id, char_start?, char_end?, voice_override?, speed?}
   Note over E,API: prefetch.ts requests chunks ahead (about 25 s of text)
   API->>API: guard_book, cast.voice_for (override, cast, chunk voice)
   API->>API: cast.tags_for swaps prosody tags, delivery.apply_speed adds speed tag
@@ -597,7 +597,7 @@ sequenceDiagram
   RET-->>API: passages (12,000 chars max) + story_so_far (summary upto_para <= reader_para)
   API->>API: websearch.allowed: textbook or spoilers on, take daily cap
   API->>API: personas.build_answer_prompt: persona, tone rule, LANGUAGE_RULE, emotion marker rule, WEB_SEARCH_RULE
-  API->>G: generate_content_stream (pacer interactive slot, max 700 tokens, thinking 0, optional google_search tool)
+  API->>G: generate_content_stream (pacer interactive slot, 700 answer tokens plus room for thinking that cannot be turned off, optional google_search tool)
   loop each sentence
     G-->>API: text chunks, split at . ! ?
     API->>API: emotion.split_marker: [sadness] removed, kept if known
@@ -740,7 +740,7 @@ flowchart TB
     MIG["users.migrate_on_startup"]
     WARM["_warm_up: schedule rechunks, load indexes,<br/>warm the Vertex embedder, series_link.startup_default"]
     RES["_resume_enrichments: status running or queued gives resume=True,<br/>owner ns from owner.txt, enrich_retries+1 (max 3), caps re-checked,<br/>finished stages are skipped"]
-    RIX["_retry_failed_indexes: index state error,<br/>up to 20 per start"]
+    RIX["_settle_interrupted_indexes (running or queued becomes error), then<br/>_retry_failed_indexes: index state error, up to 20 per start"]
   end
 ```
 

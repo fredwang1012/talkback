@@ -8,6 +8,7 @@ import os
 from types import SimpleNamespace
 
 import httpx
+import numpy as np
 import pytest
 
 from app import books, indexes, ingest_upload, processing, retrying
@@ -507,3 +508,76 @@ def test_book_processing_can_use_its_own_gemini_model(monkeypatch):
     assert GeminiProvider(client=object()).model == "gemini-2.5-flash-lite"
     monkeypatch.setattr(settings, "enrich_gemini_model", "")
     assert GeminiProvider(client=object()).model == "gemini-3.5-flash-lite"   # default: same model as answers
+
+
+# ---------- an index job a restart interrupted ----------
+
+def _interrupted(state="running", book_id=BID, **enrich):
+    make_book_on_disk(settings.data_dir, book_id=book_id)
+    ingest_upload.write_status(book_id, "ready", index={"state": state, "done": 1, "total": 3},
+                               enrich=enrich or None)
+    processing._upload_status.clear()
+
+
+@pytest.mark.parametrize("state", ["running", "queued"])
+def test_startup_rebuilds_an_index_a_restart_interrupted(client, monkeypatch, state):  # noqa: F811
+    _interrupted(state)
+    monkeypatch.setattr(settings, "retrieval_backend", "vertex")
+    monkeypatch.setattr(indexes, "_vertex_deps", lambda: (None, None))
+    indexed = []
+
+    async def fake_index(book, chunks, embedder, store, on_progress=None):
+        indexed.append(book.id)
+    monkeypatch.setattr("app.gcp.indexing.index_book", fake_index)
+    asyncio.run(processing.run_startup_jobs())
+    assert indexed == [BID] and ingest_upload.read_status(BID)["index"]["state"] == "done"
+
+
+def test_a_book_past_the_startup_limit_is_not_left_indexing_forever(client, monkeypatch):  # noqa: F811
+    _interrupted("running")
+    monkeypatch.setattr(settings, "retrieval_backend", "vertex")
+    monkeypatch.setattr(processing, "MAX_STARTUP_REINDEX", 0)
+    asyncio.run(processing.run_startup_jobs())
+    processing._set_enrich(BID, status="done", stage="done", progress=1.0)   # reads the index state back from disk
+    assert ingest_upload.read_status(BID)["index"]["state"] == "error"
+    assert not processing._book_busy(BID)   # it can be deleted and moved
+
+
+def test_an_interrupted_local_index_is_settled_by_what_is_on_disk(client, monkeypatch):  # noqa: F811
+    _interrupted("running")
+    monkeypatch.setattr(settings, "retrieval_backend", "local")
+    monkeypatch.setattr(settings, "local_embed_uploads", False)
+    from app import retrieval
+    chunks = retrieval.make_chunks(saved(settings.data_dir))   # vectors saved just before the restart
+    retrieval.save_index(settings.data_dir / "books" / BID / "index", chunks, np.ones((len(chunks), 4)))
+    asyncio.run(processing.run_startup_jobs())
+    assert ingest_upload.read_status(BID)["index"]["state"] == "done"
+
+
+def test_startup_leaves_the_index_of_a_new_upload_alone(client, monkeypatch):  # noqa: F811
+    _interrupted("queued")
+    processing._upload_status[BID] = ingest_upload.read_status(BID)   # this process put it there
+    processing._settle_interrupted_indexes()
+    assert ingest_upload.read_status(BID)["index"]["state"] == "queued"
+
+
+def test_enrichment_does_not_index_again_what_the_upload_just_indexed(client, monkeypatch):  # noqa: F811
+    """A short book's characters are ready while its own indexing still runs: the last stage waits for that job, and
+    must not embed the whole book a second time once it succeeded."""
+    book = make_book_on_disk(settings.data_dir)
+    ingest_upload.write_status(BID, "ready", index={"state": "running", "done": 0, "total": 3})
+    processing._upload_status.clear()
+    monkeypatch.setattr(settings, "retrieval_backend", "vertex")
+    monkeypatch.setattr(indexes, "_vertex_deps", lambda: (None, None))
+
+    async def must_not_run(*a, **k):
+        raise AssertionError("indexed twice")
+    monkeypatch.setattr("app.gcp.indexing.index_book", must_not_run)
+    processing._index_jobs.add(BID)
+
+    async def upload_job_ends(_s):
+        processing._set_index(BID, state="done", done=3, total=3)
+        processing._index_jobs.discard(BID)
+    monkeypatch.setattr(processing.asyncio, "sleep", upload_job_ends)
+    asyncio.run(processing._enrich_indexer(book))
+    assert ingest_upload.read_status(BID)["index"]["state"] == "done"

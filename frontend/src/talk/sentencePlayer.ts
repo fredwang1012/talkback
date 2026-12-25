@@ -17,6 +17,7 @@
  * as it is spoken (when the clip carries `timestamps`) and when the sentence ends, so it can highlight the text.
  */
 
+import { isPlayInterrupted } from "../audio/mediaErrors";
 import type { TimingEvent } from "./speechGate";
 import { gateVoiceOnClip, type ClipGate } from "./startGate";
 import { createSpeechEvents, type Frames, type SpeechEvent, type WordTiming } from "./wordEvents";
@@ -103,6 +104,7 @@ export function createSentenceSpeaker(
   let current: { audio: AudioLike; settle: () => void; started: () => boolean } | null = null;
   let epoch = 0; // bumped by stop(), so a clip that was still synthesising never starts
   let paused = false;
+  let pauses = 0; // times pause() stopped a clip: a play() from before then may reject with AbortError, which is no failure
   let held: (() => void) | null = null; // a voice start that waits for resume
   const speech = hooks.onSpeech ? createSpeechEvents<{ text: string }>(hooks.onSpeech, hooks.frames) : null;
 
@@ -173,7 +175,7 @@ export function createSentenceSpeaker(
           void discard(entry);
         };
         const settle = (completed = false) => { teardown(completed); resolve(); };
-        const fail = (e: Error) => { teardown(); reject(e); };
+        const fail = (e: Error) => { if (over) return; teardown(); reject(e); };
         let voiceAsked = false;
         current = { audio, settle, started: () => voiceAsked };
         const playing = () => {
@@ -191,9 +193,14 @@ export function createSentenceSpeaker(
           if (over || voiceAsked) return;
           if (paused) { held = startVoice; return; } // resume starts it
           voiceAsked = true;
+          const at = pauses;
           Promise.resolve(audio.play()).then(
             () => { if (!audio.addEventListener) playing(); }, // test doubles without media events
-            (e) => fail(e instanceof Error ? e : new Error(String(e))),
+            (e) => {
+              // paused before the first sound: the browser rejects this play(), and resume plays the clip
+              if (isPlayInterrupted(e) && pauses !== at) return;
+              fail(e instanceof Error ? e : new Error(String(e)));
+            },
           );
         };
         const sync = hooks.sync;
@@ -208,7 +215,7 @@ export function createSentenceSpeaker(
     pause() {
       if (paused) return;
       paused = true;
-      if (current?.started()) current.audio.pause();
+      if (current?.started()) { pauses++; current.audio.pause(); }
     },
     resume() {
       if (!paused) return false;
@@ -218,7 +225,8 @@ export function createSentenceSpeaker(
       if (h) h();
       else if (current?.started()) {
         const a = current.audio;
-        Promise.resolve(a.play()).catch(() => a.onerror?.());
+        const at = pauses;
+        Promise.resolve(a.play()).catch((e) => { if (!(isPlayInterrupted(e) && pauses !== at)) a.onerror?.(); });
       }
       return true;
     },

@@ -164,15 +164,50 @@ export type WordTiming = { start: number; end: number; char_start: number; char_
 export type TtsResponse = { chunk_id: string; voice: string; audio_url: string; timestamps: WordTiming[] | null; cached: boolean };
 
 /** Throws an Error carrying the server's readable message (e.g. a missing key or a billing refusal). */
-export async function fetchTts(bookId: string, chunkId: string, voiceOverride?: string, cachedOnly = false, speed?: string | null): Promise<TtsResponse> {
+/** The book's chunks were rebuilt after this page loaded it (the dialogue split landed, or a chunk-rule upgrade): the
+ * chunk the page asked for is other text now. The reader loads the book again and goes on at the same sentence. */
+export class BookChangedError extends Error {}
+
+/** The part of its paragraph a chunk shows on this page; the server refuses the request when the book disagrees. */
+export type ChunkSpan = { char_start: number; char_end: number };
+
+/**
+ * The server's `detail` as a sentence: text as it is; FastAPI's list of validation errors (a 422) as
+ * "field: what is wrong" (never "[object Object]"); an object by its `message`. Undefined when there is none.
+ */
+export function detailText(detail: unknown): string | undefined {
+  if (typeof detail === "string") return detail || undefined;
+  if (Array.isArray(detail)) {
+    const lines = detail.map((d: { loc?: unknown; msg?: unknown }) => {
+      if (typeof d?.msg !== "string") return "";
+      const where = Array.isArray(d.loc) ? d.loc.slice(1).join(".") : ""; // loc[0] is where it was sent: body, query, path
+      return where ? `${where}: ${d.msg}` : d.msg;
+    }).filter(Boolean);
+    return lines.length ? lines.join("; ") : undefined;
+  }
+  const message = (detail as { message?: unknown } | null | undefined)?.message;
+  return typeof message === "string" && message ? message : undefined;
+}
+
+/** The error of a failed request: the server's `detail` as text, a changed book as BookChangedError. */
+function requestError(status: number, detail: unknown, what: string): Error {
+  const message = detailText(detail) ?? `${what} failed (${status})`;
+  return (detail as { code?: unknown } | null | undefined)?.code === "book_changed" ? new BookChangedError(message) : new Error(message);
+}
+
+export async function fetchTts(bookId: string, chunkId: string, voiceOverride?: string, cachedOnly = false, speed?: string | null,
+  span?: ChunkSpan): Promise<TtsResponse> {
   const res = await timedFetch("/api/tts", {
     method: "POST",
     headers: { "Content-Type": "application/json", ...authHeaders() },
-    body: JSON.stringify({ book_id: bookId, chunk_id: chunkId, voice_override: voiceOverride ?? null, cached_only: cachedOnly, ...(speed ? { speed } : {}) }),
+    body: JSON.stringify({
+      book_id: bookId, chunk_id: chunkId, voice_override: voiceOverride ?? null, cached_only: cachedOnly, ...(speed ? { speed } : {}),
+      ...(span ? { char_start: span.char_start, char_end: span.char_end } : {}),
+    }),
   }, 60000); // a cache miss synthesises speech, which can take a while
   if (!res.ok) {
-    const detail = await res.json().then((j: { detail?: string }) => j.detail).catch(() => undefined);
-    throw new Error(detail ?? `Audio request failed (${res.status})`);
+    const detail = await res.json().then((j: { detail?: unknown }) => j.detail).catch(() => undefined);
+    throw requestError(res.status, detail, "Audio request");
   }
   return res.json() as Promise<TtsResponse>;
 }
@@ -186,8 +221,8 @@ async function postJson<T>(path: string, body: unknown, timeoutMs: number, what:
     body: JSON.stringify(body),
   }, timeoutMs);
   if (!res.ok) {
-    const detail = await res.json().then((j: { detail?: string }) => j.detail).catch(() => undefined);
-    throw new Error(typeof detail === "string" ? detail : `${what} failed (${res.status})`);
+    const detail = await res.json().then((j: { detail?: unknown }) => j.detail).catch(() => undefined);
+    throw requestError(res.status, detail, what);
   }
   return res.json() as Promise<T>;
 }
@@ -199,10 +234,11 @@ export function fetchTranslation(bookId: string, para: number, language: string)
 
 /** A chunk's translation read aloud in the chunk's own voice (no word timestamps: the piece is lit as a whole). */
 export function fetchTranslatedTts(bookId: string, chunkId: string, language: string, voiceOverride?: string,
-  cachedOnly = false, speed?: string | null): Promise<TtsResponse & { text: string }> {
+  cachedOnly = false, speed?: string | null, span?: ChunkSpan): Promise<TtsResponse & { text: string }> {
   return postJson("/api/tts/translated", {
     book_id: bookId, chunk_id: chunkId, language, voice_override: voiceOverride ?? null, cached_only: cachedOnly,
     ...(speed ? { speed } : {}),
+    ...(span ? { char_start: span.char_start, char_end: span.char_end } : {}),
   }, 90000, "Audio request");
 }
 
@@ -235,7 +271,7 @@ export async function fetchRetrieve(bookId: string, query: string, readerPara: n
     }),
   }, 10000);
   if (!res.ok) {
-    const detail = await res.json().then((j: { detail?: string }) => j.detail).catch(() => undefined);
+    const detail = detailText(await res.json().then((j: { detail?: unknown }) => j.detail).catch(() => undefined));
     throw new Error(detail ?? `Lookup failed (${res.status})`);
   }
   return res.json() as Promise<RetrieveResponse>;
@@ -290,7 +326,7 @@ export async function streamAnswer(
     signal,
   }, 20000);
   if (!res.ok) {
-    const detail = await res.json().then((j: { detail?: string }) => j.detail).catch(() => undefined);
+    const detail = detailText(await res.json().then((j: { detail?: unknown }) => j.detail).catch(() => undefined));
     throw new Error(detail ?? `Answer request failed (${res.status})`);
   }
   if (!res.body) throw new Error("The answer stream was empty.");
@@ -348,7 +384,7 @@ export async function speak(text: string, voice: string, emotion?: string, langu
     body: JSON.stringify({ text, voice, ...(emotion ? { emotion } : {}), ...(language && language !== "eng" ? { language } : {}) }),
   }, 30000);
   if (!res.ok) {
-    const detail = await res.json().then((j: { detail?: string }) => j.detail).catch(() => undefined);
+    const detail = detailText(await res.json().then((j: { detail?: unknown }) => j.detail).catch(() => undefined));
     throw new Error(detail ?? `Speech request failed (${res.status})`);
   }
   return res.json() as Promise<TtsResponse>;
@@ -358,7 +394,7 @@ export async function speak(text: string, voice: string, emotion?: string, langu
 export async function fetchRealtimeKey(): Promise<string> {
   const res = await timedFetch("/api/realtime/token", { method: "POST", headers: authHeaders() });
   if (!res.ok) {
-    const detail = await res.json().then((j: { detail?: string }) => j.detail).catch(() => undefined);
+    const detail = detailText(await res.json().then((j: { detail?: unknown }) => j.detail).catch(() => undefined));
     throw new Error(detail ?? `Could not start a voice session (${res.status})`);
   }
   return ((await res.json()) as { value: string }).value;
@@ -379,7 +415,7 @@ export async function cloneVoice(audio: Blob, filename: string, transcript: stri
   form.append("consent", consent ? "true" : "false");
   const res = await timedFetch("/api/voices/clone", { method: "POST", headers: authHeaders(), body: form }, 60000);
   if (!res.ok) {
-    const detail = await res.json().then((j: { detail?: string }) => j.detail).catch(() => undefined);
+    const detail = detailText(await res.json().then((j: { detail?: unknown }) => j.detail).catch(() => undefined));
     throw new Error(detail ?? `Voice upload failed (${res.status})`);
   }
   return res.json() as Promise<CloneResult>;
@@ -498,8 +534,8 @@ export async function uploadBook(file: File, title: string, author: string, kind
   // no Content-Type: the browser adds the multipart boundary
   const res = await timedFetch("/api/books/upload", { method: "POST", headers: authHeaders(), body: form }, 120000);
   if (!res.ok) {
-    const body = await res.json().catch(() => ({})) as { detail?: string; reason?: string; book_id?: string; title?: string };
-    const detail = typeof body.detail === "string" ? body.detail : undefined;
+    const body = await res.json().catch(() => ({})) as { detail?: unknown; reason?: string; book_id?: string; title?: string };
+    const detail = detailText(body.detail);
     if (res.status === 409 && body.book_id && (body.reason === "duplicate" || body.reason === "processing" || body.reason === "deleting"))
       throw new UploadConflict(detail ?? "This file is already in your library.", body.reason, body.book_id, body.title);
     throw new Error(detail ?? `Upload failed (${res.status})`);
@@ -530,7 +566,7 @@ export async function describeBook(file: File, signal?: AbortSignal): Promise<Bo
 export async function fetchBookStatus(id: string): Promise<BookStatus> {
   const res = await timedFetch(`/api/books/${encodeURIComponent(id)}/status`, { headers: authHeaders() });
   if (!res.ok) {
-    const detail = await res.json().then((j: { detail?: string }) => j.detail).catch(() => undefined);
+    const detail = detailText(await res.json().then((j: { detail?: unknown }) => j.detail).catch(() => undefined));
     throw Object.assign(new Error(detail ?? `Status check failed (${res.status})`), { status: res.status });
   }
   return res.json() as Promise<BookStatus>;
@@ -620,7 +656,7 @@ export function pollEnrichment(
 export async function startEnrichment(id: string): Promise<BookStatus> {
   const res = await timedFetch(`/api/books/${encodeURIComponent(id)}/enrich`, { method: "POST", headers: authHeaders() });
   if (!res.ok) {
-    const detail = await res.json().then((j: { detail?: string }) => j.detail).catch(() => undefined);
+    const detail = detailText(await res.json().then((j: { detail?: unknown }) => j.detail).catch(() => undefined));
     throw new Error(detail ?? `Could not start processing (${res.status})`);
   }
   return res.json() as Promise<BookStatus>;
@@ -681,7 +717,7 @@ export async function lipSync(audioUrl: string, voice: string, faceId: string | 
     body: lipSyncBody(audioUrl, voice, faceId),
   }, 120000);
   if (!res.ok) {
-    const detail = await res.json().then((j: { detail?: string }) => j.detail).catch(() => undefined);
+    const detail = detailText(await res.json().then((j: { detail?: unknown }) => j.detail).catch(() => undefined));
     throw new Error(detail ?? `Lip-sync failed (${res.status})`);
   }
   return ((await res.json()) as { video_url: string }).video_url;
@@ -723,7 +759,7 @@ export type Cast = {
 };
 
 async function readError(res: Response, fallback: string): Promise<Error> {
-  const detail = await res.json().then((j: { detail?: string }) => j.detail).catch(() => undefined);
+  const detail = detailText(await res.json().then((j: { detail?: unknown }) => j.detail).catch(() => undefined));
   return new Error(typeof detail === "string" ? detail : `${fallback} (${res.status})`);
 }
 
@@ -794,7 +830,7 @@ export async function changeKind(id: string, kind: BookKind): Promise<BookStatus
     method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() }, body: JSON.stringify({ kind }),
   });
   if (!res.ok) {
-    const detail = await res.json().then((j: { detail?: string }) => j.detail).catch(() => undefined);
+    const detail = detailText(await res.json().then((j: { detail?: unknown }) => j.detail).catch(() => undefined));
     throw new Error(detail ?? `Could not move the book (${res.status})`);
   }
   return res.json() as Promise<BookStatus>;

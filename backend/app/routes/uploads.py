@@ -66,6 +66,7 @@ async def upload_book(request: Request, background: BackgroundTasks, file: Uploa
             processing._ingest_guard.release(token)
             return processing._duplicate("processing", processing._hash_claims[hash_key])
         processing._hash_claims[hash_key] = ""   # claimed before the lookup (no await since the check): a twin request 409s above
+        made: str | None = None
         try:
             found = await asyncio.to_thread(ingest_upload.find_upload, digest, ident)
             conflict = processing._upload_conflict(found)
@@ -74,6 +75,7 @@ async def upload_book(request: Request, background: BackgroundTasks, file: Uploa
                 processing._ingest_guard.release(token)
                 return conflict
             book_id, _ = ingest_upload.make_book_dir(title)
+            made = book_id
             processing._hash_claims[hash_key] = book_id
             users.claim_book(book_id)  # PER_USER: this upload belongs to the caller
             path = ingest_upload.upload_path(book_id, ext)
@@ -83,6 +85,9 @@ async def upload_book(request: Request, background: BackgroundTasks, file: Uploa
             processing._set_status(book_id, "processing", "Queued")
         except BaseException:
             processing._hash_claims.pop(hash_key, None)
+            if made:   # the file could not be saved (disk full): no folder or part of a file stays, hidden from delete
+                processing._upload_status.pop(made, None)
+                await asyncio.shield(asyncio.to_thread(ingest_upload.delete_book_files, made, ident))
             raise
         # releases the guard and the hash claim
         background.add_task(processing._ingest, book_id, title, author.strip(), kind, data, ext, token, hash_key)

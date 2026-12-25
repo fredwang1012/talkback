@@ -314,3 +314,19 @@ def test_apply_result_runs_off_the_event_loop(served, data_dir, cpu_calls):  # n
     assert ok
     client_side = cpu_calls[-1:]   # the service's own pipeline runs first (in-process); the client's rechunk is last
     assert client_side == [("rechunk", False)], cpu_calls
+
+
+def test_a_series_found_while_the_service_works_is_kept(data_dir):  # noqa: F811
+    from app import books
+    make_book_on_disk(data_dir)
+    path = data_dir / "books" / BOOK / "book.json"
+
+    def early(b):
+        b.series, b.series_index = "dune", 1
+
+    def handler(req):
+        books.update_book(path, early)
+        return httpx.Response(403, json={"detail": "closed"})
+    ok, _ = run(mock_client(handler))
+    b = saved(data_dir)
+    assert ok and b.characters and (b.series, b.series_index) == ("dune", 1)

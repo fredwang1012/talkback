@@ -391,3 +391,14 @@ def test_starting_an_enrichment_purges_abandoned_tickets(par):
     public_api._tickets[t].used -= public_api.EQ_TICKET_START_TTL + 1
     assert par.post("/api/public/enrich", json=enrich_body()).status_code == 202
     assert t not in public_api._tickets
+
+
+def test_a_refused_ticket_does_not_use_up_the_hourly_allowance(par, monkeypatch):
+    monkeypatch.setattr(public_api, "eq_start_bucket", TokenBucket(2, 3600))
+    monkeypatch.setattr(public_api, "MAX_TICKETS", 0)
+    for _ in range(3):
+        assert start(par, 2).json()["code"] == "busy"
+    monkeypatch.setattr(public_api, "MAX_TICKETS", 32)
+    assert start(par, 2).status_code == 200
+    for _ in range(3):
+        assert start(par, 2).json()["code"] == "ticket_open"

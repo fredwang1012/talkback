@@ -228,8 +228,8 @@ async def run_stages(book: Book, report: Report, llm: LLM, *, state: dict, save:
 
     `state["stage"]` always names the stage in progress (for the caller's error message). Raises on failure.
     With allow_fallback=False a missing LLM is an error instead of a name-based cast. With resume=True, the cast is not
-    redone when the book already has one, and cast + segmentation are not redone when it already has summaries (each
-    stage is saved only when complete, and the summaries stage runs after the other two).
+    redone when the book already has one, segmentation is not redone when the book says it is `segmented` (or already
+    has summaries, written after it), and nor are the summaries (each stage is saved only when complete).
 
     A checkpoint that cannot be written (Windows: a reader holding book.json open, see books._replace) is retried at
     the next stage, and the last one before indexing must land. The index stage never fails the run: the characters,
@@ -255,6 +255,7 @@ async def run_stages(book: Book, report: Report, llm: LLM, *, state: dict, save:
             log.warning("checkpoint after %s could not be written (%s); retrying at the next stage", stage, type(e).__name__)
 
     have_cast, have_summaries = resume and bool(book.characters), resume and bool(book.summaries)
+    have_segments = have_cast and (book.segmented or have_summaries)   # segments name the cast they were made with
     stage = state["stage"] = "cast"
     report(status="running", stage=stage, progress=0.0, message=MESSAGES[stage])
     try:
@@ -277,7 +278,7 @@ async def run_stages(book: Book, report: Report, llm: LLM, *, state: dict, save:
 
     stage = state["stage"] = "segment"
     report(status="running", stage=stage, progress=_offset(stage), message=MESSAGES[stage])
-    if not have_summaries:   # else segmented before the interruption (the summaries stage comes after it)
+    if not have_segments:   # else segmented before the interruption
         counts = await seg_mod.segment_book(book, llm, LLMRefusal, seg_mod.FAST, _Throttle(report, stage))
         report(status="running", stage=stage, progress=round(_offset(stage) + WEIGHTS[stage], 3), message=ATTRIBUTE_MESSAGE)
 
@@ -286,11 +287,14 @@ async def run_stages(book: Book, report: Report, llm: LLM, *, state: dict, save:
             rebuild_chunks(book)
             return found
         counts.update(await asyncio.to_thread(attribute_and_rechunk))
+        failed = bool(counts.get("fallback")) and not (counts.get("llm") or counts.get("retry"))
+        book.segmented = not failed   # no answer at all: a retry asks again
         await checkpoint()
         log.info("segmented book: %s", counts)
-        if counts.get("fallback") and not (counts.get("llm") or counts.get("retry")):
+        if failed:
             degraded = True
 
+    if not have_summaries:
         stage = state["stage"] = "summaries"
         report(status="running", stage=stage, progress=_offset(stage), message=MESSAGES[stage])
         stats: dict = {}
@@ -338,7 +342,7 @@ async def _run(book_id: str, path: Path, report: Report, llm: LLM, indexer: Inde
     state = {"stage": STAGES[0]}
 
     async def save(book: Book) -> None:
-        await asyncio.to_thread(books.save_book, path, book)
+        await asyncio.to_thread(books.save_enriched, path, book)
 
     try:
         book = Book.model_validate_json(books.read_bytes(path))

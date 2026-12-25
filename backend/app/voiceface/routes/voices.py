@@ -38,6 +38,7 @@ async def clone_voice(request: Request, audio: UploadFile = File(...), transcrip
         voice_id = await deps.boson.create_voice(base64.b64encode(data).decode(), transcript, description=name)
     except (BosonError, RuntimeError) as e:
         raise deps.boson_http_error(e)
+    name = voices.free_name(name, voice_id)
     voices.save_voice(name, voice_id)
     face_url = None
     if image is not None:
@@ -102,8 +103,9 @@ async def import_voice(req: ImportVoiceRequest):
         raise deps.boson_http_error(e)
     if req.voice_id not in {v["id"] for v in found}:
         raise HTTPException(404, "That voice is not on this Boson account.")
-    voices.save_voice(req.name.strip(), req.voice_id)
-    return {"voice": req.voice_id, "name": req.name.strip()}
+    name = voices.free_name(req.name.strip(), req.voice_id)
+    voices.save_voice(name, req.voice_id)
+    return {"voice": req.voice_id, "name": name}
 
 
 @router.delete("/api/voices/{voice_id}", dependencies=[Depends(deps.require_access)])

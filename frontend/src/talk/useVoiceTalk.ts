@@ -164,6 +164,8 @@ export function useVoiceTalk({ conversationId, enabled, speakerId, voiceFor, hea
   const controller = useRef<TalkController | null>(null);
   const [replayable, setReplayable] = useState<ReadonlySet<number>>(new Set());
   const [replayingId, setReplayingId] = useState<number | null>(null);
+  const floor = useRef(0);   // bumped by whatever starts a voice (a question, a replay, a recap): see narrate
+  const cleared = useRef(0); // bumped by "Clear chat"
   const replayStore = useRef(createReplayStore(undefined, () => setReplayable(new Set(replayStore.current.ids()))));
   const replayIdRef = useRef(0);
   const replayer = useRef<ReturnType<typeof createReplayPlayer> | null>(null);
@@ -261,6 +263,16 @@ export function useVoiceTalk({ conversationId, enabled, speakerId, voiceFor, hea
       answerEmotion.clear();
       answerLang = answerLanguage([...priorTurns(msgs.current, speaker).filter((t) => t.role === "user").map((t) => t.text), lastQuestion], languageRef.current);
     };
+    /** Voice one answer sentence and keep it for replay in the place it has in the answer: sentences are voiced a few
+     * at a time, and a short one is often ready before the longer one in front of it. */
+    const voiced = async <T,>(text: string, make: () => Promise<{ clip: Clip; out: T }>): Promise<T> => {
+      const keep = answerMsgId !== undefined ? replayStore.current.reserveSentence(answerMsgId, text) : null;
+      try {
+        const { clip, out } = await make();
+        keep?.(clip);
+        return out;
+      } catch (e) { keep?.(null); throw e; }
+    };
     const client = new TalkClient({
       tokenProvider: fetchRealtimeKey,
       tools: toolsNow(),
@@ -270,19 +282,17 @@ export function useVoiceTalk({ conversationId, enabled, speakerId, voiceFor, hea
       ...(viaGemini ? {} : {
         // text mode (B1): each sentence through /api/speak (emotion tag, the speaker's voice, the answer's language) and
         // its lip-sync clip on the face shown; the same sentence player, start gate and face sync as the Gemini path
-        createSpeaker: (onPlaying: (on: boolean) => void) => createRoutedSpeaker(() => liveRef.current, (face) => createLiveSpeaker(async (text) => {
+        createSpeaker: (onPlaying: (on: boolean) => void) => createRoutedSpeaker(() => liveRef.current, (face) => createLiveSpeaker((text) => voiced(text, async () => {
           const r = await speak(text, answerVoice, answerEmotion.get(text), answerLang);
           if (!r.cached) spend.addTts(text.length);
-          if (answerMsgId !== undefined) replayStore.current.addSentence(answerMsgId, text, { audio_url: r.audio_url });
-          return r.audio_url;
-        }, face, { onPlaying: (on: boolean) => { gate.playing(on); onPlaying(on); } }), createSentenceSpeaker(async (text) => {
+          return { clip: { audio_url: r.audio_url }, out: r.audio_url };
+        }), face, { onPlaying: (on: boolean) => { gate.playing(on); onPlaying(on); } }), createSentenceSpeaker((text) => voiced(text, async () => {
           const voice = answerVoice;
           const r = await speak(text, voice, answerEmotion.get(text), answerLang);
           if (!r.cached) spend.addTts(text.length);
           const clip = lipSyncClip(r.audio_url, voice, answerFaceId);
-          if (answerMsgId !== undefined) replayStore.current.addSentence(answerMsgId, text, clip);
-          return clip;
-        }, undefined, { sync: faceSync.current as FaceSync, onPlaying: (on: boolean) => { gate.playing(on); onPlaying(on); }, onTiming: logTiming })),
+          return { clip, out: clip };
+        }), undefined, { sync: faceSync.current as FaceSync, onPlaying: (on: boolean) => { gate.playing(on); onPlaying(on); }, onTiming: logTiming })),
         onSentence: (text: string, emotion: string | null, first: boolean) => {
           if (first) startAnswer(talk?.answerSpeaker ?? latest.current.speakerId); // #79: a group round's current character
           answerEmotion.note(text, emotion ?? undefined);
@@ -318,19 +328,17 @@ export function useVoiceTalk({ conversationId, enabled, speakerId, voiceFor, hea
           startAnswer(speaker);
           return (latest.current.answer as AnswerStream)(query, para, speaker, (t, emotion) => { answerEmotion.note(t, emotion); const id = answerMsgId; setMessages((m) => appendSentenceTo(m, id, t)); onSentence(t); }, signal, historyOf(speaker), (s) => setMessages((m) => setSources(m, s)));
         },
-        speaker: createRoutedSpeaker(() => liveRef.current, (face) => createLiveSpeaker(async (text) => {
+        speaker: createRoutedSpeaker(() => liveRef.current, (face) => createLiveSpeaker((text) => voiced(text, async () => {
           const r = await speak(text, answerVoice, answerEmotion.get(text), answerLang);
-          if (answerMsgId !== undefined) replayStore.current.addSentence(answerMsgId, text, { audio_url: r.audio_url });
-          return r.audio_url;
-        }, face, { onPlaying: gate.playing }), createSentenceSpeaker(async (text) => {
+          return { clip: { audio_url: r.audio_url }, out: r.audio_url };
+        }), face, { onPlaying: gate.playing }), createSentenceSpeaker((text) => voiced(text, async () => {
           const voice = answerVoice;
           // always lip-synced when a face is shown (#92, any face since #113): the first word waits (bounded) until
           // this clip can start with it from 0 (start gate: sentencePlayer, faceSync). A non-English answer is voiced
           // in its language (#135; its TTS has no word timestamps, which answers never needed)
           const clip = await answerClip(speak, text, voice, { emotion: answerEmotion.get(text), language: answerLang, faceId: answerFaceId });
-          if (answerMsgId !== undefined) replayStore.current.addSentence(answerMsgId, text, clip);
-          return clip;
-        }, undefined, { sync: faceSync.current as FaceSync, onPlaying: gate.playing, onTiming: logTiming })),
+          return { clip, out: clip };
+        }), undefined, { sync: faceSync.current as FaceSync, onPlaying: gate.playing, onTiming: logTiming })),
       } : {}),
       voiceFor: (id) => latest.current.voiceFor(id),
       // only with a tool runner: without one the controller has no tools at all, so where the answer is written
@@ -358,6 +366,7 @@ export function useVoiceTalk({ conversationId, enabled, speakerId, voiceFor, hea
       // the routed speaker is current at once (the question's bubble, the answer's voice and face), before React re-renders
       onRoute: (id) => { latest.current.speakerId = id; latest.current.onRoute?.(id); },
       onTranscript: (text) => {
+        floor.current++; // a new question has the floor: a recap still loading is shown when it arrives, not read over the answer
         lastQuestion = text;
         setQuestion(text); setLanguage(detectLanguage(text));
         setMessages((m) => addQuestion(m, text, latest.current.speakerId, via.current));
@@ -421,7 +430,7 @@ export function useVoiceTalk({ conversationId, enabled, speakerId, voiceFor, hea
       setHandsFreeState(on);
       void c.setHandsFree(on).then(() => { if (!c.isHandsFree) setHandsFreeState(false); }); // the mic was refused: back off
     }, []),
-    pttDown: useCallback(() => { void controller.current?.pttDown(); }, []),
+    pttDown: useCallback(() => { floor.current++; void controller.current?.pttDown(); }, []),
     pttUp: useCallback(() => { void controller.current?.pttUp(); }, []),
     messages,
     ask: useCallback((text: string) => {
@@ -430,7 +439,7 @@ export function useVoiceTalk({ conversationId, enabled, speakerId, voiceFor, hea
       via.current = "voice"; // an ignored (empty) ask must not label the next spoken question as typed
     }, []),
     stop: useCallback(() => { void controller.current?.stop(); narration.current?.stop(); }, []),
-    clearMessages: useCallback(() => { controller.current?.endQuiz(); void controller.current?.stop(); replayer.current?.stop(); narration.current?.reset(); replayStore.current.clear(); clientRef.current?.resetConversation(); setMessages(() => []); }, [setMessages]),
+    clearMessages: useCallback(() => { floor.current++; cleared.current++; controller.current?.endQuiz(); void controller.current?.stop(); replayer.current?.stop(); narration.current?.reset(); replayStore.current.clear(); clientRef.current?.resetConversation(); setMessages(() => []); }, [setMessages]),
     replayable: playable, liveId,
     replayingId: narratingKey !== null ? Number(narratingKey) : replayingId ?? (liveId !== null && !livePaused ? liveId : null),
     isPaused: (id: number) => {
@@ -445,6 +454,8 @@ export function useVoiceTalk({ conversationId, enabled, speakerId, voiceFor, hea
       replayer.current?.stop();
       narration.current?.stop();
       const chat = chatIdRef.current;
+      const mine = ++floor.current; // this recap has the floor until a question, a replay or another recap takes it
+      const before = cleared.current;
       let id = 0;
       setMessages((m) => { const next = addNarration(m, heading); id = next[next.length - 1].id; return next; });
       let r: Narration;
@@ -454,11 +465,15 @@ export function useVoiceTalk({ conversationId, enabled, speakerId, voiceFor, hea
         return;
       }
       if (chatIdRef.current !== chat) return; // another conversation is open now: this chat is not on screen
+      if (cleared.current !== before) return; // the chat was cleared while it loaded: the recap is not on screen either
       const text = r.text.trim();
       setMessages((m) => fillNarration(m, id, text || (r.empty ?? "Nothing to recap yet — keep reading."), r.heading, !text));
-      if (text && narratorVoiceRef.current && enabledRef.current) narration.current?.restart(String(id), speechParts(text));
+      // read aloud only when nothing else took the floor meanwhile (one voice at a time): a question asked, a reply
+      // replayed or a newer recap since then leaves this one on screen with its play button
+      if (text && narratorVoiceRef.current && enabledRef.current && floor.current === mine) narration.current?.restart(String(id), speechParts(text));
     }, [setMessages]),
     replay: useCallback((id: number) => {
+      floor.current++;
       const msg = msgs.current.find((x) => x.id === id);
       const c = controller.current;
       if (c && id === liveMsgId()) { // the answer being spoken: pause / resume it in place

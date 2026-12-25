@@ -122,6 +122,7 @@ def apply_textbook_text(book: Book, rebuilt: Book) -> None:
     book.sections = rebuilt.sections
     book.paragraphs = rebuilt.paragraphs
     book.summaries = []
+    book.segmented = False
     rechunk_book(book)  # stamps Book.chunk_rules
 
 

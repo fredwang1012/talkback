@@ -98,7 +98,8 @@ export function AddVoiceForm({ faces, audioAvailable, onDone, onCancel }: {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<Msg>(null);
   const recorder = useRef<MediaRecorder | null>(null);
-  useEffect(() => () => { if (recorder.current?.state === "recording") recorder.current.stop(); }, []); // closed mid-take
+  const open = useRef(true); // false once the dialog is closed: a microphone that arrives after that is let go of
+  useEffect(() => { open.current = true; return () => { open.current = false; if (recorder.current?.state === "recording") recorder.current.stop(); }; }, []); // closed mid-take
   const [previewing, setPreviewing] = useState(false);
   const previewAudio = useRef<HTMLAudioElement | null>(null);
   useEffect(() => () => { previewAudio.current?.pause(); }, []);
@@ -143,13 +144,17 @@ export function AddVoiceForm({ faces, audioAvailable, onDone, onCancel }: {
 
   async function startRecording() {
     setMsg(null);
+    let stream: MediaStream | null = null;
+    const release = () => stream?.getTracks().forEach((t) => t.stop());
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      // the dialog was closed while the browser asked for permission: nothing would ever stop this recording
+      if (!open.current) { release(); return; }
       const rec = new MediaRecorder(stream);
       const parts: Blob[] = [];
       rec.ondataavailable = (e) => parts.push(e.data);
       rec.onstop = () => {
-        stream.getTracks().forEach((t) => t.stop());
+        release();
         const type = rec.mimeType || "audio/webm";
         setClip({ blob: new Blob(parts, { type }), filename: `recording.${type.includes("ogg") ? "ogg" : "webm"}` });
         setRecording(false);
@@ -158,6 +163,7 @@ export function AddVoiceForm({ faces, audioAvailable, onDone, onCancel }: {
       rec.start();
       setRecording(true);
     } catch (e) {
+      release(); // the microphone was opened but recording could not start: it must not stay on
       setMsg({ kind: "error", text: `${micErrorMessage(e)} Or upload a file instead.` });
     }
   }

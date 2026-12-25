@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from app import deps, indexes, main
 from app.voiceface import deps as vdeps
+from app.voiceface import voices
 from app.voiceface.boson import BosonClient
 from app.config import settings
 from app.ratelimit import TokenBucket
@@ -396,3 +397,23 @@ def test_retrieve_puts_the_chat_history_into_the_instructions(env):
     assert "The conversation so far" in r["instructions"]
     assert "Who knocked?" in r["instructions"] and "A stranger." in r["instructions"]
     assert r["instructions"].index("Who knocked?") > r["instructions"].index("Harry")  # after the persona and passages
+
+
+def test_a_token_with_other_letters_is_refused_not_a_crash(env, monkeypatch):
+    client, _ = env
+    monkeypatch.setattr(settings, "access_token", "letmein")
+    r = client.post("/api/speak", json={"text": "Hi.", "voice": "nora"},
+                    headers={"X-Talkback-Token": "lé".encode("latin-1")})
+    assert r.status_code == 401
+
+
+def test_a_second_clone_with_the_same_name_keeps_the_first(env, monkeypatch):
+    """The list is name -> voice id: overwriting the name would leave the first voice at Boson with no way to use or
+    delete it."""
+    client, _ = env
+    assert clone(client).json()["name"] == "me"
+    voices.save_voice("me", "voice_first")
+    out = clone(client).json()
+    assert out["name"] == "me (2)"
+    assert client.get("/api/voices").json() == {"me": "voice_first", "me (2)": "voice_abc"}
+    assert clone(client).json()["name"] == "me (2)"   # the same voice again: no second entry

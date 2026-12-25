@@ -92,19 +92,26 @@ export class MicCapture {
       await addWorkletModule(ctx, captureWorkletSource);
     } catch (e) {
       if (gen !== this.gen) return; // stop() already closed this context under us
+      // nothing will record: the microphone must not stay open (the browser's recording indicator would stay on)
+      stream.getTracks().forEach((t) => t.stop());
+      this.stream = null;
+      this.ctx = null;
+      await ctx.close().catch(() => {});
       throw e;
     }
     if (gen !== this.gen) return;
 
     this.resampler = createResampler(ctx.sampleRate, AUDIO_RATE);
-    this.source = ctx.createMediaStreamSource(this.stream);
+    this.source = ctx.createMediaStreamSource(stream);
     this.node = new AudioWorkletNode(ctx, "capture-processor", {
       numberOfInputs: 1,
       numberOfOutputs: 1,
       outputChannelCount: [1],
     });
 
-    this.node.port.onmessage = (e: MessageEvent) => {
+    const node = this.node;
+    const resampler = this.resampler;
+    node.port.onmessage = (e: MessageEvent) => {
       const frame = new Float32Array(e.data as ArrayBuffer);
 
       if (this.onLevel) {
@@ -119,7 +126,7 @@ export class MicCapture {
         this.onLevel(Math.sqrt(sum / frame.length));
       }
 
-      const resampled = this.resampler!.process(frame);
+      const resampled = resampler.process(frame);
       if (resampled.length === 0) return;
       this.onChunk(base64FromBuffer(floatTo16BitPCM(resampled)));
     };
@@ -128,26 +135,30 @@ export class MicCapture {
     // Our node produces no output, so the destination stays silent — this
     // connection exists purely to keep the graph alive. Skip it and `process()`
     // is never called, with no error to tell you why.
-    this.source.connect(this.node);
-    this.node.connect(ctx.destination);
+    this.source.connect(node);
+    node.connect(ctx.destination);
 
     if (ctx.state === "suspended") await ctx.resume();
   }
 
   async stop(): Promise<void> {
     this.gen++;
-    this.node?.port.close();
-    this.source?.disconnect();
-    this.node?.disconnect();
+    // Everything is let go of before the context's close is awaited: a press that comes while it closes must find
+    // the capture stopped and open its own microphone, and the end of this stop must not take that one's away.
+    // A start still waiting for the microphone is cancelled (gen), so the next press starts a new one.
+    this.starting = null;
+    const { node, source, stream, ctx } = this;
+    this.node = null;
+    this.source = null;
+    this.stream = null;
+    this.ctx = null;
+    this.resampler = null;
+    node?.port.close();
+    source?.disconnect();
+    node?.disconnect();
     // Stopping the tracks is what turns off the browser's recording indicator.
     // Leave them running and the tab looks like it is still listening.
-    this.stream?.getTracks().forEach((t) => t.stop());
-    const ctx = this.ctx;
-    this.ctx = null;
+    stream?.getTracks().forEach((t) => t.stop());
     if (ctx && ctx.state !== "closed") await ctx.close().catch(() => {});
-    this.stream = null;
-    this.source = null;
-    this.node = null;
-    this.resampler = null;
   }
 }

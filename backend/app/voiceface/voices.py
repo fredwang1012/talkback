@@ -54,6 +54,16 @@ def save_voice(name: str, voice_id: str) -> None:
     _store().write_text(json.dumps(voices, indent=1), encoding="utf-8")
 
 
+def free_name(name: str, voice_id: str) -> str:
+    """`name`, or "name (2)", "name (3)"... when another voice already has it: the list is name -> voice id, so saving
+    under a taken name would drop the other voice, which then could be neither used nor deleted at Boson."""
+    voices, out, n = load_voices(), name, 1
+    while voices.get(out, voice_id) != voice_id:
+        n += 1
+        out = f"{name} ({n})"
+    return out
+
+
 def is_cloned_voice(voice_id: str) -> bool:
     return voice_id in load_voices().values()
 

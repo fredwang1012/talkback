@@ -240,3 +240,79 @@ describe("ReaderEngine", () => {
     expect(none.engine.activeWord()).toBeNull();
   });
 });
+
+describe("ReaderEngine between two chunks", () => {
+  function gated() {
+    const waits = new Map<string, () => void>();
+    const held = new Set<string>();
+    const audios: FakeAudio[] = [];
+    const ts = [{ start: 0, end: 1, char_start: 0, char_end: 3 }, { start: 1, end: 2, char_start: 4, char_end: 9 }];
+    const engine = new ReaderEngine(mkChunks(6), {
+      fetchTts: async (c, voice) => {
+        const id = `${c.id}-${voice ?? "saved"}`;
+        if (held.has(id)) await new Promise<void>((r) => waits.set(id, r));
+        return { audio_url: `/media/${id}.mp3`, timestamps: ts };
+      },
+      createAudio: (url) => { const a = new FakeAudio(url); audios.push(a); return a; },
+    });
+    return { engine, held, release: (id: string) => waits.get(id)?.(), audioFor: (id: string) => audios.find((a) => a.src.endsWith(`/${id}.mp3`)) };
+  }
+
+  it("a voice change while the next chunk loads starts that chunk at its first word", async () => {
+    const h = gated();
+    h.held.add("c1-saved"); h.held.add("c1-nora");
+    h.engine.play(); await flush();
+    const first = h.audioFor("c0-saved")!;
+    first.currentTime = 2; first.finish(); await flush(); // c0 is over, c1 has not arrived
+    h.engine.setNarratorOnly("nora"); await flush();
+    h.release("c1-nora"); await flush();
+    expect(h.audioFor("c1-nora")!.playing).toBe(true);
+    expect(h.audioFor("c1-nora")!.currentTime).toBe(0);
+  });
+
+  it("lights no word of the finished chunk on the next one while that one loads", async () => {
+    const h = gated();
+    h.held.add("c1-saved");
+    h.engine.play(); await flush();
+    const first = h.audioFor("c0-saved")!;
+    first.currentTime = 1.5;
+    expect(h.engine.activeWord()).toEqual({ charStart: 4, charEnd: 9 });
+    first.finish(); await flush();
+    expect(h.engine.snapshot().index).toBe(1);
+    expect(h.engine.activeWord()).toBeNull();
+  });
+
+  it("a pause before the next chunk's first sound is a pause, not an error", async () => {
+    const h = gated();
+    h.engine.play(); await flush();
+    const next = h.audioFor("c1-saved")!;
+    let no: ((e: Error) => void) | null = null;
+    next.play = () => { next.played++; return new Promise<void>((_, r) => { no = r; }); };
+    next.pause = () => { next.playing = false; no?.(Object.assign(new Error("interrupted by a call to pause()"), { name: "AbortError" })); };
+    h.audioFor("c0-saved")!.finish(); await flush();
+    h.engine.pause(); await flush();
+    expect(h.engine.snapshot()).toEqual({ state: "paused", index: 1, error: null });
+    next.play = async () => { next.playing = true; next.played++; };
+    h.engine.play(); await flush();
+    expect(h.engine.snapshot().state).toBe("playing");
+    expect(next.playing).toBe(true);
+  });
+
+  it("a request that fails after its voice was changed does not throw away the new one", async () => {
+    let fail!: (e: Error) => void;
+    const asked: string[] = [];
+    const engine = new ReaderEngine(mkChunks(6), {
+      fetchTts: (c, voice) => {
+        asked.push(`${c.id}-${voice ?? "saved"}`);
+        if (c.id === "c1" && !voice) return new Promise((_, r) => { fail = r; });
+        return Promise.resolve({ audio_url: `/media/${c.id}.mp3`, timestamps: null });
+      },
+      createAudio: (url) => new FakeAudio(url),
+    });
+    engine.play(); await flush();
+    engine.setNarratorOnly("nora"); await flush();
+    fail(new Error("too late")); await flush();
+    engine.refreshAhead(); await flush();
+    expect(asked.filter((a) => a === "c1-nora")).toHaveLength(1);
+  });
+});

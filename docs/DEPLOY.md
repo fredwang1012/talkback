@@ -238,10 +238,11 @@ uses the same ones unless you export other `PUBLIC_*_CAP_USD` values before depl
 - Per book: estimate at most $1.5 (`PUBLIC_BOOK_CAP_USD`); a running job also stops at 1.25 times that.
 - Cumulative enrichment spend at most $10 (`PUBLIC_TOTAL_CAP_USD`, persisted). Admission counts the unspent estimates of
   running jobs, so concurrent jobs cannot overshoot it.
-- Per client address: 1 book per hour, and at most $2 of enrichment estimates per UTC day (`PUBLIC_IP_DAILY_CAP_USD`,
+- Per client address: 1 book per hour (a "busy; try again in a minute" reply does not use it up), and at most $2 of enrichment estimates per UTC day (`PUBLIC_IP_DAILY_CAP_USD`,
   persisted; addresses are stored as short hashes). The estimate is charged at admission and settled to real spend at the end.
 - Gemini answers at most $2 per UTC day (`PUBLIC_ANSWER_DAILY_CAP_USD`, persisted). Each answer reserves a worst-case
-  cost (estimated input plus 700 output tokens) at admission and is settled to the real cost afterwards; a stream that
+  cost (estimated input plus 2,748 output tokens: 700 for the answer and 2,048 for the hidden thinking Gemini 3 bills
+  as output) at admission and is settled to the real cost afterwards; a stream that
   fails or is dropped before Gemini reports usage is charged the reservation. At most 4 answer streams run at once.
 - 20 answers per IP per minute, 3 MB of book text (6,000 paragraphs), two enrichment jobs at a time. Results are kept 30
   minutes after the job finishes.

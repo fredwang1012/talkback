@@ -39,8 +39,8 @@ from .config import settings
 from .enrich import describe as describe_mod
 from .enrich import detect as detect_mod
 from .enrich import equations, pipeline, series_early, series_link, spend, textbook
-from .enrich.llm import CHARS_PER_TOKEN, SpendLimit, make_llm, price_usd
-from . import face_detect, multilingual
+from .enrich.llm import CHARS_PER_TOKEN, SpendLimit, enrich_gemini_model, make_llm, output_cap, price_usd
+from . import face_detect, gemini, multilingual
 from .voiceface import emotion
 from .personas import build_answer_prompt
 from .ratelimit import TokenBucket, client_key, normalize_ip
@@ -64,7 +64,8 @@ MAX_ANSWER_STREAMS = 4
 ANSWER_SLOT_SECONDS = 300      # an UNSTARTED stream slot or reservation is dropped after this (guards a leak)
 ANSWER_DEADLINE_SECONDS = 120  # hard limit on one answer stream
 STARTED_GRACE_SECONDS = 60     # a started reservation or slot that outlives deadline + grace is leaked: charged in full
-MAX_OUTPUT_TOKENS = 700        # GeminiAnswerer max_output_tokens: the most one answer can cost in output
+# the most GeminiAnswerer lets one answer cost in output, hidden thoughts included
+MAX_OUTPUT_TOKENS = gemini.ANSWER_TOKENS + gemini.THINKING_ROOM
 MAX_JOBS_KEPT = 50
 GROUNDED_USD = 0.035           # one grounded answer past the free tier, on the answer budget (Gemini 3: $14 / 1,000
                                # search queries, so this covers two queries; it was $35 / 1,000 prompts on 2.5)
@@ -740,6 +741,7 @@ async def start_enrich(req: EnrichRequest, request: Request):
     if spend.total_usd() + _reserved_usd() + est > settings.public_total_cap_usd:
         raise PublicError(402, "cap", MSG_TOTAL_CAP)
     if _running() >= MAX_RUNNING_JOBS:
+        enrich_bucket.refund(client_key(request))   # a clone waits and asks again: keep its book of the hour
         raise PublicError(429, "busy", "The processing service is busy; try again in a minute.")
     ip = client_key(request)
     if not ip_budget.charge(ip, est):
@@ -864,8 +866,10 @@ async def public_answer(req: AnswerRequest, request: Request):
 
 async def _single_call(system: str, user, schema, *, in_chars: float, max_out: int, seconds: float):
     """One Gemini call counted on the daily answer budget: the worst case is reserved first and the real cost settled
-    after (the worst case when the call failed without reporting usage). Raises PublicError; never leaks details."""
-    worst = price_usd("gemini", "fast", int(in_chars / CHARS_PER_TOKEN) + 1, max_out)
+    after (the worst case when the call failed without reporting usage). Raises PublicError; never leaks details.
+    The worst case is the reply cap the call is really sent with (output_cap: 1,024 tokens at least, plus the room for
+    hidden thoughts), not the `max_out` the answer needs."""
+    worst = price_usd("gemini", "fast", int(in_chars / CHARS_PER_TOKEN) + 1, output_cap(enrich_gemini_model(), max_out))
     token = answer_budget.reserve(worst)
     if token is None:
         raise PublicError(402, "daily_cap", MSG_DAILY_CAP)
@@ -999,8 +1003,10 @@ async def start_equations(req: EqStart, request: Request):
     if spend.total_usd() + _reserved_usd() + est > settings.public_total_cap_usd:
         raise PublicError(402, "cap", MSG_TOTAL_CAP)
     if sum(1 for t in _tickets.values() if t.ip == ip) >= MAX_TICKETS_PER_IP:
+        eq_start_bucket.refund(ip)
         raise PublicError(429, "ticket_open", "Your address already has equations in progress; try again later.")
     if len(_tickets) >= MAX_TICKETS:
+        eq_start_bucket.refund(ip)
         raise PublicError(429, "busy", "The processing service is busy; try again in a minute.")
     if not ip_budget.charge(ip, est):
         raise PublicError(402, "ip_cap", MSG_IP_CAP)

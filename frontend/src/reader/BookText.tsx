@@ -96,8 +96,8 @@ function BookText({ book, chunks, index, onPick, word, translation }: Props) {
         const heading = section && section.title && <h2 className="section-mark">{cleanTitle(section.title)}</h2>;
         if (p.kind === "math") {
           const c = p.tts_chunks[0];
-          const i = c ? indexById.get(c.id) ?? 0 : -1;
-          const state = i === index ? "active" : i < index ? "past" : "";
+          const i = c ? indexById.get(c.id) ?? -1 : -1;
+          const state = i === index ? "active" : i >= 0 && i < index ? "past" : "";
           return (
             <Fragment key={p.idx}>
               {heading}
@@ -117,8 +117,14 @@ function BookText({ book, chunks, index, onPick, word, translation }: Props) {
         let cursor = 0;
         for (const c of p.tts_chunks) {
           if (c.char_start > cursor) parts.push(<span className="gap" key={`g${c.id}`}>{p.text.slice(cursor, c.char_start)}</span>);
-          const i = indexById.get(c.id) ?? 0;
-          const state = i === index ? "active" : i < index ? "past" : "";
+          // "Translation only" keeps a figure's original caption on screen, but only its translation is in the
+          // reading list: the caption then stands for that slot (a click reads it), and the translation below is
+          // what lights up. A chunk in neither is no sentence of the list (it was sentence 0 before: a click on
+          // the caption went back to the start of the book)
+          const own = indexById.get(c.id);
+          const slot = own ?? (tr ? indexById.get(`${c.id}@${tr.lang}`) : undefined) ?? -1;
+          const i = own ?? -1;
+          const state = i === index ? "active" : slot >= 0 && slot < index ? "past" : "";
           parts.push(
             <span
               key={c.id}
@@ -126,7 +132,7 @@ function BookText({ book, chunks, index, onPick, word, translation }: Props) {
               data-active={i === index}
               role="button"
               tabIndex={-1}
-              onClick={() => onPick(i)}
+              onClick={() => slot >= 0 && onPick(slot)}
             >
               {p.inline_math?.length
                 ? <WithMath p={p} start={c.char_start} end={c.char_end} word={i === index ? word : null} />

@@ -40,8 +40,10 @@ export function addNarration(m: ChatMessage[], recap: string): ChatMessage[] {
 
 /** The recap arrived: its text (and heading); `null` drops the message (the recap could not be loaded). */
 export function fillNarration(m: ChatMessage[], id: number, text: string | null, recap?: string, quiet = false): ChatMessage[] {
-  if (text === null) return m.filter((x) => x.id !== id);
-  return m.map((x) => (x.id === id ? { ...x, text, loading: false, ...(recap ? { recap } : {}), ...(quiet ? { quiet } : {}) } : x));
+  // only ever the recap that is still loading: after "Clear chat" ids start again, and `id` may be a question by now
+  const mine = (x: ChatMessage) => x.id === id && x.role === "narrator" && x.loading === true;
+  if (text === null) return m.filter((x) => !mine(x));
+  return m.map((x) => (mine(x) ? { ...x, text, loading: false, ...(recap ? { recap } : {}), ...(quiet ? { quiet } : {}) } : x));
 }
 
 /** A chip for a tool the character ran ("Jumped to Chapter 3"), placed before the answer still being spoken. */

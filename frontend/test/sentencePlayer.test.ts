@@ -238,3 +238,46 @@ describe("pause and resume (#90, #88)", () => {
     expect(clips[0].plays).toBe(1);
   });
 });
+
+describe("pause while the clip is still starting", () => {
+  // a browser rejects play() with an AbortError when pause() comes before the first sound
+  const starting = () => {
+    const plays: { ok: () => void; no: (e: Error) => void }[] = [];
+    const clip = {
+      onended: null as (() => void) | null, onerror: null as (() => void) | null,
+      play: () => new Promise<void>((ok, no) => { plays.push({ ok, no }); }),
+      pause() { plays.at(-1)?.no(Object.assign(new Error("The play() request was interrupted by a call to pause()."), { name: "AbortError" })); },
+    };
+    return { clip, plays };
+  };
+
+  it("keeps the sentence, and resume plays it to its end", async () => {
+    const { clip, plays } = starting();
+    const s = createSentenceSpeaker(async () => ({ audio_url: "/x" }), () => clip as unknown as AudioLike);
+    let out = "pending";
+    const done = s.play("a").then(() => { out = "done"; }, (e: Error) => { out = `failed: ${e.message}`; });
+    await vi.waitFor(() => expect(plays).toHaveLength(1));
+    s.pause!();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(out).toBe("pending");
+    expect(s.resume!()).toBe(true);
+    expect(plays).toHaveLength(2);
+    plays[1].ok();
+    clip.onended?.();
+    await done;
+    expect(out).toBe("done");
+  });
+
+  it("a second pause right after resume does not end the answer either", async () => {
+    const { clip, plays } = starting();
+    const s = createSentenceSpeaker(async () => ({ audio_url: "/x" }), () => clip as unknown as AudioLike);
+    let out = "pending";
+    void s.play("a").then(() => { out = "done"; }, () => { out = "failed"; });
+    await vi.waitFor(() => expect(plays).toHaveLength(1));
+    plays[0].ok();
+    s.pause!(); s.resume!(); s.pause!();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(out).toBe("pending");
+    s.stop();
+  });
+});

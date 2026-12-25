@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type DragEvent, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import {
-  accountLabel, changeKind, deleteBook, fetchBooks, fetchHiddenBooks, hideBook, restoreBook, waitForDeletion, type HiddenBook, fetchMe, SIGN_OUT_URL, type Me, pollEnrichment, pollUpload, startEnrichment, uploadBook, describeBook,
+  accountLabel, changeKind, deleteBook, fetchBooks, fetchHiddenBooks, hideBook, restoreBook, waitForDeletion, type HiddenBook, fetchMe, SIGN_OUT_URL, type Me, pollEnrichment, pollUpload, startEnrichment, describeBook,
   type BookStatus, type BookSummary, type UploadKind,
   enrichDoneNote, fetchBookStatus,
 } from "../api";
@@ -8,12 +8,12 @@ import { clearAccessToken, getAccessToken } from "../accessToken";
 import { canDelete, cardActions, groupShelves, hiddenLabel, kindLabel, moveTarget, seriesBlurb, seriesTitle, wrapIndex, type CardAction, type SeriesGroup } from "../shelves";
 import { VolumeNote, noteFromEnrich, type MoveNote } from "./VolumeNote";
 import { isProcessing, sameList, stageKey, startListRefresh } from "../liveList";
-import { conflictPatch, fileProblem, isBusyError, isDeletingConflict, jobFinished, jobLine, jobProgress, titleFromFile, uploadSettled, type UploadJob, autoFill } from "../uploads";
+import { fileProblem, jobFinished, jobLine, jobProgress, titleFromFile, uploadSettled, type UploadJob, autoFill } from "../uploads";
+
+import { dismissUploadJob, sendUploads, subscribeUploadJobs, updateUploadJob, uploadJobs, type UploadRequest } from "../uploadQueue";
 
 const pct = (p: number | undefined) => Math.round(Math.max(0, Math.min(1, p ?? 0)) * 100);
 
-/** What the form hands over: one entry per file (a single file keeps the title typed in the form). */
-export type UploadRequest = { files: { file: File; title: string }[]; author: string; kind: UploadKind };
 
 function AddBook({ onStart, onCancel }: { onStart: (req: UploadRequest) => void; onCancel: () => void }) {
   const [files, setFiles] = useState<File[]>([]);
@@ -143,12 +143,6 @@ function JobCard({ j, onConfirm, onDismiss }: { j: UploadJob; onConfirm: (j: Upl
     </li>
   );
 }
-
-const sleep = (ms: number, signal: AbortSignal) => new Promise<void>((resolve) => {
-  const t = setTimeout(done, ms);
-  function done() { clearTimeout(t); signal.removeEventListener("abort", done); resolve(); }
-  signal.addEventListener("abort", done);
-});
 
 /** An uploaded book whose card is already gone while the server finishes removing it (search entries, files). */
 type Removal = { book: BookSummary; state: "running" | "error"; message?: string };
@@ -305,14 +299,25 @@ export default function Library() {
   const [me, setMe] = useState<Me | null>(null);
   const [hidden, setHidden] = useState<HiddenBook[]>([]);
   const [showHidden, setShowHidden] = useState(false);
-  const [jobs, setJobs] = useState<UploadJob[]>([]);
+  const jobs = useSyncExternalStore(subscribeUploadJobs, uploadJobs);
   const [adding, setAdding] = useState(false);
   const addBtn = useRef<HTMLButtonElement>(null);
   const [removals, setRemovals] = useState<Record<string, Removal>>({});
   const alive = useRef<AbortController>(new AbortController());
-  const abortRef = useRef<AbortController | null>(null);
+  // One follower per book: each processing book has its own progress line, and starting another book must not stop
+  // this one's (its note would stay at the last percentage for good). Starting the same book again replaces its own.
+  const followers = useRef(new Map<string, AbortController>());
+  const followerFor = (id: string) => {
+    followers.current.get(id)?.abort();
+    const ctl = new AbortController();
+    followers.current.set(id, ctl);
+    return ctl;
+  };
+  // the shelf could not be loaded; cleared by the next load that works (another error on this page is `error`)
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  const load = () => fetchBooks().then((next) => setBooks((cur) => (sameList(cur, next) ? cur : next))).catch((e: Error) => setError(e.message));
+  const shelve = (next: BookSummary[]) => { setLoadError(null); setBooks((cur) => (sameList(cur, next) ? cur : next)); };
+  const load = () => fetchBooks().then(shelve).catch((e: Error) => setLoadError(e.message));
   const [serverBusy, setServerBusy] = useState(0);   // listed uploads whose enrichment or indexing is still running or queued
   const refresher = useRef<{ poke: () => void } | null>(null);
   const loadHidden = () => fetchHiddenBooks().then(setHidden).catch(() => setHidden([]));
@@ -339,12 +344,12 @@ export default function Library() {
     if (!processing) return;
     const r = startListRefresh({
       fetch: fetchBooks,
-      apply: (next) => setBooks((cur) => (sameList(cur, next) ? cur : next)),
+      apply: shelve,
     });
     refresher.current = r;
     return () => { r.stop(); if (refresher.current === r) refresher.current = null; };
   }, [processing]);
-  useEffect(() => () => abortRef.current?.abort(), []);
+  useEffect(() => () => { for (const c of followers.current.values()) c.abort(); }, []);
   useEffect(() => { const c = new AbortController(); alive.current = c; return () => c.abort(); }, []);
 
   const setNote = (id: string, note: MoveNote | null) =>
@@ -364,9 +369,7 @@ export default function Library() {
   }
 
   async function move(b: BookSummary) {
-    const ctl = new AbortController();
-    abortRef.current?.abort();
-    abortRef.current = ctl;
+    const ctl = followerFor(b.id);
     setMoving(true);
     setNote(b.id, null);
     try {
@@ -418,6 +421,7 @@ export default function Library() {
 
   async function restore(h: HiddenBook) {
     setHidden((list) => list.filter((x) => x.id !== h.id));
+    setError(null);
     try {
       await restoreBook(h.id);
     } catch (err) {
@@ -428,12 +432,20 @@ export default function Library() {
   }
 
   // ---- uploads: each file is its own job with its own card ----
-  const jobSeq = useRef(0);
-  const updJob = (key: string, p: Partial<UploadJob>) => setJobs((js) => js.map((j) => (j.key === key ? { ...j, ...p } : j)));
+  const updJob = updateUploadJob;
+  // The cards outlive this page (uploadQueue), so a card whose book is being processed is followed from here whenever
+  // the page is open: a file sent while the reader was in a book, or one sent before they left, is picked up again.
+  const followed = useRef(new Map<string, AbortSignal>()); // a follow that was stopped (the page closed) does not count
+  useEffect(() => {
+    for (const j of jobs) {
+      if (j.phase === "processing" && j.bookId && followed.current.get(j.key)?.aborted !== false) void followJob(j.key, j.bookId);
+    }
+  }, [jobs]);
 
   /** Poll one uploaded book until it needs nothing more; the shelf refreshes as soon as it is readable. */
   async function followJob(key: string, bookId: string) {
     const signal = alive.current.signal;
+    followed.current.set(key, signal);
     let listed = false;
     let lastStage = "";
     const onUpdate = (s: BookStatus) => {
@@ -456,47 +468,14 @@ export default function Library() {
       load();
     } catch (err) {
       if (!signal.aborted) updJob(key, { phase: "error", message: (err as Error).message });
-    }
-  }
-
-  /** Send the files one POST at a time (each is quick); a full server queue or the rate limit means wait and retry.
-   * Following runs in parallel: the server indexes a few books at once and queues the rest. */
-  async function startUploads(req: UploadRequest) {
-    const signal = alive.current.signal;
-    const fresh = req.files.map(({ file, title }) => ({ file, title, key: `job-${++jobSeq.current}` }));
-    setJobs((js) => [...js, ...fresh.map(({ key, title }): UploadJob => ({ key, title, phase: "waiting", message: "Waiting to upload" }))]);
-    for (const { file, title, key } of fresh) {
-      for (let attempt = 0; ; attempt++) {
-        if (signal.aborted) return;
-        updJob(key, { phase: "uploading" });
-        try {
-          const { book_id } = await uploadBook(file, title, req.author, req.kind);
-          updJob(key, { phase: "processing", bookId: book_id, status: { status: "processing", message: "Queued" } });
-          void followJob(key, book_id);
-          break;
-        } catch (err) {
-          if (signal.aborted) return;
-          if (isBusyError(err) && attempt < 40) {
-            updJob(key, { phase: "waiting", message: "Waiting for a free upload slot" });
-            await sleep(15000, signal);
-            continue;
-          }
-          if (isDeletingConflict(err) && attempt < 60) {  // the same file is still being deleted: send it once that ends
-            updJob(key, { phase: "waiting", message: "Waiting for the earlier copy to finish deleting" });
-            await sleep(5000, signal);
-            continue;
-          }
-          const dup = conflictPatch(err);
-          if (dup) { updJob(key, dup); break; }
-          updJob(key, { phase: "error", message: (err as Error).message });
-          break;
-        }
-      }
+    } finally {
+      if (followed.current.get(key) === signal) followed.current.delete(key);
     }
   }
 
   async function confirmJob(j: UploadJob) {
     if (!j.bookId) return;
+    followed.current.set(j.key, alive.current.signal); // followed below, once the server has started
     updJob(j.key, { phase: "processing", status: { status: "ready", enrich: { status: "running", message: "Starting", progress: 0 } } });
     try {
       await startEnrichment(j.bookId);
@@ -506,12 +485,10 @@ export default function Library() {
     }
   }
 
-  const dismissJob = (j: UploadJob) => setJobs((js) => js.filter((x) => x.key !== j.key));
+  const dismissJob = (j: UploadJob) => dismissUploadJob(j.key);
 
   async function confirmProcessing(b: BookSummary) {
-    const ctl = new AbortController();
-    abortRef.current?.abort();
-    abortRef.current = ctl;
+    const ctl = followerFor(b.id);
     setNote(b.id, { id: b.id, text: "Starting", progress: 0 });
     try {
       const st = await startEnrichment(b.id);
@@ -545,12 +522,13 @@ export default function Library() {
         </section>
       )}
 
-      {error && (
+      {loadError && (
         <p className="state-line" role="alert">
-          The library could not be reached ({error}). Start the backend with <code>uv run uvicorn app.main:app --port 8000</code>.
+          The library could not be reached ({loadError}). Start the backend with <code>uv run uvicorn app.main:app --port 8000</code>.
         </p>
       )}
-      {!books && !error && <p className="state-line">Opening the shelves…</p>}
+      {error && <p className="state-line" role="alert">{error}</p>}
+      {!books && !loadError && <p className="state-line">Opening the shelves…</p>}
 
       {shelves && (
         <>
@@ -611,7 +589,7 @@ export default function Library() {
         </section>
       )}
 
-      <AddBookDialog open={adding} onClose={() => { setAdding(false); addBtn.current?.focus(); }} onStart={startUploads} />
+      <AddBookDialog open={adding} onClose={() => { setAdding(false); addBtn.current?.focus(); }} onStart={(req) => void sendUploads(req)} />
 
       <p className="licence">
         The Harry Potter series is read from your own copy. It is never committed to git; an online copy of this app needs an access code to open the books.

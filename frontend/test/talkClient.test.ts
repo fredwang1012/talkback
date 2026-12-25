@@ -491,3 +491,39 @@ describe("TalkClient history on a fresh session", () => {
     expect(h.tokens()).toBe(2);
   });
 });
+
+describe("TalkClient closed while it is still connecting", () => {
+  it("opens no session when the key arrives after the reader left the book", async () => {
+    let give!: (k: string) => void;
+    const h = setup({ tokenProvider: () => new Promise<string>((r) => { give = r; }) });
+    const p = h.client.ensureOpen("marcus").then(() => "open", () => "failed");
+    await flush();
+    await h.client.close();
+    give("bai-eph-late");
+    expect(await p).toBe("failed");
+    expect(h.sockets).toHaveLength(0);
+  });
+
+  it("does not replace the socket that close() dropped", async () => {
+    const h = setup();
+    const p = h.client.ensureOpen("marcus").then(() => "open", () => "failed");
+    await flush();
+    expect(h.sockets).toHaveLength(1);
+    await h.client.close();
+    expect(await p).toBe("failed");
+    await flush();
+    expect(h.sockets).toHaveLength(1);
+    expect(h.tokens()).toBe(1);
+  });
+
+  it("does not try again after a busy server once it is closed", async () => {
+    const h = setup({ backoffMs: [10] });
+    const p = h.client.ensureOpen("marcus").then(() => "open", () => "failed");
+    await flush();
+    h.sockets[0].close(1013, "busy");
+    await h.client.close();
+    await new Promise((r) => setTimeout(r, 25));
+    expect(await p).toBe("failed");
+    expect(h.sockets).toHaveLength(1);
+  });
+});

@@ -37,7 +37,8 @@ def rate_key(request: Request) -> str:
 def require_access(x_talkback_token: str | None = Header(default=None)) -> None:
     """Opt-in gate for endpoints that spend Boson credit: set TALKBACK_ACCESS_TOKEN for any public deployment."""
     expected = settings.access_token
-    if expected and not secrets.compare_digest(x_talkback_token or "", expected):
+    # compared as bytes: compare_digest raises on a str with non-ASCII characters (a mistyped code would be a 500)
+    if expected and not secrets.compare_digest((x_talkback_token or "").encode(), expected.encode()):
         raise HTTPException(401, "Missing or invalid access token.")
 
 

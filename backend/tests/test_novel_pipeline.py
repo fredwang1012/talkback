@@ -949,3 +949,22 @@ def test_invalid_json_twice_still_fails():
     with pytest.raises(RuntimeError, match="invalid JSON twice"):
         asyncio.run(llm.complete_json("s", "u", sum_mod.NoteResult, "fast"))
     assert seen == ["lite", "flash"]
+
+
+def test_a_series_found_while_the_book_is_processed_is_kept(client):  # noqa: F811
+    """The early series check (series_early) writes book.json while the enrichment already holds its own copy."""
+    from app import books
+    make_book_on_disk(settings.data_dir)
+    path = settings.data_dir / "books" / "u-test-aaaaaaaa" / "book.json"
+
+    def early(b):
+        b.series, b.series_index, b.series_checked = "dune", 1, ["emma"]
+
+    class Meanwhile(FakeProvider):
+        async def complete(self, system, user, schema, *a):
+            if schema["title"] == "MainCast":
+                books.update_book(path, early)
+            return await super().complete(system, user, schema, *a)
+    assert asyncio.run(pipeline.enrich_book("u-test-aaaaaaaa", lambda **f: None, llm=make_llm(Meanwhile())))
+    b = saved(settings.data_dir)
+    assert b.characters and (b.series, b.series_index) == ("dune", 1) and "emma" in b.series_checked

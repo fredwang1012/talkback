@@ -309,3 +309,21 @@ def test_the_adc_probe_runs_off_the_event_loop_and_never_on_cloud_run(monkeypatc
     monkeypatch.setattr(settings, "gemini_api_key", KEY)
     loop_thread = asyncio.run(go())
     assert len(threads) == 1 and threads[0] is not loop_thread
+
+
+async def test_small_calls_count_hidden_thoughts(monkeypatch, made, tmp_path):
+    use(monkeypatch, key="k")
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "gemini_model", "gemini-3.5-flash-lite")
+
+    async def generate(model, contents, config):
+        made.models.configs.append((model, config))
+        return SimpleNamespace(text="Who?", usage_metadata=SimpleNamespace(
+            prompt_token_count=10, candidates_token_count=5, thoughts_token_count=200))
+    monkeypatch.setattr(made.models, "generate_content", generate)
+    recorded = []
+    monkeypatch.setattr("app.usage.record", lambda kind, model, **kw: recorded.append(kw["output_tokens"]))
+    await multilingual.translate("Qui est-ce ?")
+    await face_detect._gemini(b"x", "image/png")
+    assert recorded == [205, 205]
+    assert made.models.configs[-1][1].max_output_tokens >= 1024 + gemini.THINKING_ROOM

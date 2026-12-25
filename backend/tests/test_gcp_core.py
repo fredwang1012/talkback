@@ -81,7 +81,7 @@ async def test_sentences_across_chunks(tmp_data):
     meta = SimpleNamespace(prompt_token_count=12, candidates_token_count=7)
     out, models = await collect([chunk("Hello th"), chunk("ere. How"), chunk(" are you? Fine", meta)])
     assert out == ["Hello there.", "How are you?", "Fine"]
-    assert models.config.max_output_tokens == 700
+    assert models.config.max_output_tokens >= 700
     assert models.config.thinking_config is None   # Gemini 3 has no off switch and may reject a thinking budget
     assert models.config.system_instruction == "sys"
     line = usage_lines(tmp_data)[-1]
@@ -197,3 +197,17 @@ def test_embed_does_not_retry_client_errors_and_gives_up():
     with pytest.raises(_ApiError):
         emb.embed_query("x")
     assert len(calls) == 4  # first try + 3 retries
+
+
+async def test_hidden_thoughts_are_counted_and_have_room(tmp_data):
+    """Gemini bills hidden thoughts as output and takes them out of max_output_tokens."""
+    from app import gemini
+    meta = SimpleNamespace(prompt_token_count=12, candidates_token_count=7, thoughts_token_count=300)
+    models = FakeLLMModels([chunk("Hi.", meta)])
+    seen = []
+    ans = GeminiAnswerer(client=SimpleNamespace(aio=SimpleNamespace(models=models)), model="gemini-3.5-flash-lite")
+    assert [s async for s in ans.stream_sentences("s", "u", on_usage=lambda i, o: seen.append((i, o)))] == ["Hi."]
+    assert seen == [(12, 307)] and usage_lines(tmp_data)[-1]["output_tokens"] == 307
+    assert models.config.max_output_tokens == gemini.ANSWER_TOKENS + gemini.THINKING_ROOM
+    _, models = await collect([chunk("Hi.")], model="gemini-2.5-flash-lite")   # thinking is off: no room needed
+    assert models.config.max_output_tokens == gemini.ANSWER_TOKENS

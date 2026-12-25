@@ -4,6 +4,7 @@
  * Realtime PCM chunks. Replaying costs nothing. Only one reply plays at a time.
  */
 import { AUDIO_RATE } from "../audio/constants";
+import { isPlayInterrupted } from "../audio/mediaErrors";
 import type { Clip, SentenceSpeaker } from "./sentencePlayer";
 
 export const MAX_REPLAYS = 20;
@@ -13,6 +14,13 @@ export type ReplayItem =
   | { kind: "pcm"; chunks: string[] };
 
 export interface ReplayStore {
+  /**
+   * Keep a sentence's place in reply `id` before its voice exists, and give its clip (null: it could not be voiced)
+   * to the function returned. Sentences are voiced a few at a time and a short one is often ready before the longer
+   * one in front of it, so the place is fixed when synthesis starts, not when it ends.
+   */
+  reserveSentence(id: number, text: string): (clip: Clip | null) => void;
+  /** A sentence whose clip is known already; the same text again replaces that sentence's clip. */
   addSentence(id: number, text: string, clip: Clip): void;
   addPcm(id: number, b64: string): void;
   get(id: number): ReplayItem | undefined;
@@ -23,32 +31,58 @@ export interface ReplayStore {
 
 export function createReplayStore(max = MAX_REPLAYS, onChange?: () => void): ReplayStore {
   const items = new Map<number, ReplayItem>(); // insertion order = age
+  type Slot = { text: string; clip: Clip | null | undefined }; // undefined: still being voiced; null: it failed
+  const slots = new Map<number, Slot[]>(); // each sentence reply's sentences in the order they were asked for
   const touch = (id: number, make: () => ReplayItem): ReplayItem => {
     let it = items.get(id);
     if (!it) {
       it = make();
       items.set(id, it);
-      while (items.size > max) items.delete(items.keys().next().value as number);
+      while (items.size > max) { const old = items.keys().next().value as number; items.delete(old); slots.delete(old); }
     }
     return it;
   };
+  /** A reply with nothing to play yet (its first sentence is still being voiced) is not offered. */
+  const ready = (it: ReplayItem | undefined) => it !== undefined && (it.kind === "pcm" || it.parts.length > 0);
+  const slotsOf = (id: number, it: Extract<ReplayItem, { kind: "sentences" }>): Slot[] => {
+    let list = slots.get(id);
+    if (!list) { list = it.parts.map((p) => ({ ...p })); slots.set(id, list); }
+    return list;
+  };
+  const publish = (it: Extract<ReplayItem, { kind: "sentences" }>, list: Slot[]) => {
+    it.parts = list.flatMap((s) => (s.clip ? [{ text: s.text, clip: s.clip }] : []));
+    onChange?.();
+  };
   return {
+    reserveSentence(id, text) {
+      const it = touch(id, () => ({ kind: "sentences", parts: [] }));
+      if (it.kind !== "sentences") return () => {};
+      const list = slotsOf(id, it);
+      const slot: Slot = { text, clip: undefined };
+      list.push(slot);
+      return (clip) => {
+        if (items.get(id) !== it) return; // cleared, or pushed out by newer replies, while it was being voiced
+        slot.clip = clip;
+        publish(it, list);
+      };
+    },
     addSentence(id, text, clip) {
       const it = touch(id, () => ({ kind: "sentences", parts: [] }));
       if (it.kind !== "sentences") return;
-      const known = it.parts.find((p) => p.text === text);
-      if (known) known.clip = clip; else it.parts.push({ text, clip });
-      onChange?.();
+      const list = slotsOf(id, it);
+      const known = list.find((s) => s.text === text && s.clip);
+      if (known) known.clip = clip; else list.push({ text, clip });
+      publish(it, list);
     },
     addPcm(id, b64) {
       const it = touch(id, () => ({ kind: "pcm", chunks: [] }));
       if (it.kind === "pcm") it.chunks.push(b64);
       onChange?.();
     },
-    get: (id) => items.get(id),
-    has: (id) => items.has(id),
-    ids: () => [...items.keys()],
-    clear() { items.clear(); onChange?.(); },
+    get: (id) => (ready(items.get(id)) ? items.get(id) : undefined),
+    has: (id) => ready(items.get(id)),
+    ids: () => [...items].filter(([, it]) => ready(it)).map(([id]) => id),
+    clear() { items.clear(); slots.clear(); onChange?.(); },
   };
 }
 
@@ -142,11 +176,12 @@ export function runPcm(chunks: string[], make: (url: string) => HTMLAudioElement
     finish = resolve;
     audio.onended = () => resolve();
     audio.onerror = () => reject(new Error("Could not replay the reply."));
-    Promise.resolve(audio.play()).catch(reject);
+    // paused before the first sound: the browser rejects this play(); the replay is paused, not broken
+    Promise.resolve(audio.play()).catch((e) => { if (!isPlayInterrupted(e)) reject(e); });
   }).finally(() => URL.revokeObjectURL(url));
   return {
     done, stop: () => { audio.onended = null; audio.pause(); finish(); },
     pause: () => audio.pause(),
-    resume: () => { Promise.resolve(audio.play()).catch(() => audio.onerror?.(new Event("error"))); return true; },
+    resume: () => { Promise.resolve(audio.play()).catch((e) => { if (!isPlayInterrupted(e)) audio.onerror?.(new Event("error")); }); return true; },
   };
 }

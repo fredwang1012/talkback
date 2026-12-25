@@ -292,6 +292,31 @@ def test_failed_or_abandoned_answer_charges_the_reservation(pub, monkeypatch):
     assert 0 < public_api.answer_budget.spent() - before < worst      # real usage (1000 in, 100 out) is cheaper
 
 
+@pytest.mark.parametrize("model, thoughts", [("gemini-3.5-flash-lite", True), ("gemini-2.5-flash-lite", False)])
+def test_a_small_call_reserves_what_the_model_may_really_bill(pub, monkeypatch, model, thoughts):
+    """The reply cap a JSON call is sent with is 1,024 tokens at least, plus room for hidden thoughts on a model that
+    cannot switch them off. The reservation named the 200 tokens the answer needs, a fraction of what a call can cost."""
+    from app.enrich import llm as llm_mod
+    monkeypatch.setattr(settings, "gemini_model", model)
+    monkeypatch.setattr(settings, "enrich_gemini_model", "")
+    monkeypatch.setattr(public_api, "small_bucket", TokenBucket(1000, 60))
+    held = []
+
+    class Boom(FakeProvider):
+        async def complete(self, *a, **k):
+            held.append(public_api.answer_budget.reserved)
+            raise RuntimeError("upstream")                      # no usage ever arrives
+
+    monkeypatch.setattr(public_api, "make_llm", lambda *a, **k: LLM("gemini", {"gemini": Boom()}))
+    cap = llm_mod.output_cap(model, 200)
+    assert cap == 1024 + (llm_mod.THINKING_TOKENS if thoughts else 0)
+    worst = public_api.price_usd("gemini", "fast", 1, cap)
+    r = pub.post("/api/public/detect", json={"text": "Chapter 1. It was a dark night."})
+    assert r.status_code == 502
+    assert held and held[0] >= worst                             # held while the call ran
+    assert public_api.answer_budget.spent() >= worst and public_api.answer_budget.reserved == 0
+
+
 def test_concurrent_answer_streams_are_capped(pub):
     for i in range(public_api.MAX_ANSWER_STREAMS):
         assert public_api._take_stream_slot()
@@ -482,3 +507,14 @@ def test_a_trailing_newline_does_not_reach_a_public_route(pub):
     big = b"x" * (public_api.ANSWER_BODY_LIMIT + 1)
     r = pub.post("/api/public/answer%0A", content=big, headers={"content-type": "application/json"})
     assert r.status_code == 404
+
+
+def test_a_busy_answer_does_not_use_up_the_hourly_book(pub, monkeypatch):
+    """"Busy; try again in a minute" must leave the one book per hour: a clone retries every ten seconds."""
+    monkeypatch.setattr(public_api, "enrich_bucket", TokenBucket(1, 3600))
+    monkeypatch.setattr(public_api, "MAX_RUNNING_JOBS", 0)
+    for _ in range(3):
+        assert pub.post("/api/public/enrich", json=enrich_body()).json()["code"] == "busy"
+    monkeypatch.setattr(public_api, "MAX_RUNNING_JOBS", 4)
+    assert pub.post("/api/public/enrich", json=enrich_body()).status_code == 202
+    assert pub.post("/api/public/enrich", json=enrich_body()).json()["code"] == "rate"   # a started book does count

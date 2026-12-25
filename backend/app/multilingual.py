@@ -156,7 +156,7 @@ async def translate(text: str, language: str | None = None) -> str:
     meta = getattr(resp, "usage_metadata", None)
     if meta is not None:
         usage.record("llm", settings.gemini_model, prompt_tokens=meta.prompt_token_count or 0,
-                     output_tokens=meta.candidates_token_count or 0)
+                     output_tokens=gemini.output_tokens(meta))
     return resp.text or ""
 
 

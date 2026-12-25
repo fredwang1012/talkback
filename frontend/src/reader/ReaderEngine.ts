@@ -1,4 +1,4 @@
-import { isAutoplayBlock, TAP_TO_PLAY } from "../audio/mediaErrors";
+import { isAutoplayBlock, isPlayInterrupted, TAP_TO_PLAY } from "../audio/mediaErrors";
 import type { ClipSync, VideoClip } from "../talk/sentencePlayer";
 import { gateVoiceOnClip, type ClipGate } from "../talk/startGate";
 import { rateFor, type SpeedTag } from "./naturalSpeed";
@@ -149,7 +149,8 @@ export class ReaderEngine {
         entry.loaded = { audio, timestamps: r.timestamps, url: r.audio_url, voice: entry.voice ?? r.voice };
         return entry.loaded;
       });
-      entry.promise.catch(() => this.entries.delete(i)); // a failed prefetch is retried when its turn comes
+      // a failed prefetch is retried when its turn comes; a newer request for this chunk (another voice) is not its to drop
+      entry.promise.catch(() => { if (this.entries.get(i) === entry) this.entries.delete(i); });
       this.entries.set(i, entry);
       e = entry;
     }
@@ -284,6 +285,7 @@ export class ReaderEngine {
     this.openClip(i, true); // this chunk's clip renders while its audio loads; the next one's waits for the voice
     if (!entry.resolved && this.state !== "playing") this.set("loading");
     else this.emit();
+    let asked: Loaded | null = null; // the audio whose play() is awaited
     try {
       const loaded = await entry.promise;
       if (gen !== this.gen) return; // a seek happened while loading
@@ -324,6 +326,7 @@ export class ReaderEngine {
       loaded.audio.currentTime = at;
       loaded.audio.playbackRate = rateFor(this.speed, entry.speed);
       loaded.audio.onended = () => this.handleEnded(gen);
+      asked = loaded;
       await loaded.audio.play();
       if (gen !== this.gen) return;
       if (!this.wantPlay) { loaded.audio.pause(); this.set("paused"); return; } // paused while the element was starting
@@ -334,6 +337,9 @@ export class ReaderEngine {
       this.holdClips(i, this.clipAheadAt(i)); // the next chunk's clip renders while this one plays
     } catch (e) {
       if (gen !== this.gen) return;
+      // Pause came before this chunk's first sound (it follows the last one, so the state was already "playing" and
+      // pause() paused the element): the browser rejects play() for that. The chunk is paused, and Play starts it.
+      if (asked && this.current === asked && isPlayInterrupted(e)) { if (!this.wantPlay) this.set("paused"); return; }
       this.wantPlay = false;
       if (isAutoplayBlock(e)) { this.set("paused", TAP_TO_PLAY); return; } // autoplay policy: wait for a tap, not an error
       this.set("error", e instanceof Error ? e.message : String(e));
@@ -351,6 +357,10 @@ export class ReaderEngine {
       return;
     }
     this.deps.sync?.leave(); // the finished chunk's clip comes down now, not when the next clip joins (#104)
+    // the finished chunk is no longer the current one: until the next one's audio is here there is none, so a voice
+    // change does not continue the next chunk at the old one's time, and no word of the old one is lit on the new one
+    if (this.current) this.current.audio.onended = null;
+    this.current = null;
     this.index = next;
     void this.startChunk(this.index, { chained: true });
   }

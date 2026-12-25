@@ -71,6 +71,8 @@ class Raw(BaseModel):
 
 
 class Provider(Protocol):
+    """A provider may keep `cut_off`: the usage of replies it threw away because they stopped at max_tokens. They were
+    billed like any other reply, so LLM counts them (and empties the list) after every call."""
     name: str
 
     async def complete(self, system: str, user: str, schema: dict, tier: str, max_tokens: int, effort: str) -> Raw: ...
@@ -156,6 +158,7 @@ class ClaudeProvider:
             from anthropic import AsyncAnthropic
             client = AsyncAnthropic(api_key=settings.anthropic_api_key, max_retries=5)  # SDK retries 429/5xx
         self.client = client
+        self.cut_off: list[Raw] = []
 
     async def complete(self, system, user, schema, tier, max_tokens, effort) -> Raw:
         model = CLAUDE_MODELS[tier]
@@ -176,9 +179,19 @@ class ClaudeProvider:
         if resp.stop_reason == "refusal":
             raise LLMRefusal(f"{model} refused")
         if resp.stop_reason == "max_tokens":
+            self.cut_off.append(Raw(text="", in_tokens=n_in, out_tokens=n_out, model=model))  # billed all the same
             raise RuntimeError(f"{model} hit max_tokens={max_tokens}")
         text = next((b.text for b in resp.content if b.type == "text"), "")  # select by type, never by index
         return Raw(text=text, in_tokens=n_in, out_tokens=n_out, model=model)
+
+
+THINKING_TOKENS = 8192   # room in max_output_tokens for the hidden thoughts of a model that cannot switch them off
+
+
+def output_cap(model: str, max_tokens: int) -> int:
+    """The max_output_tokens a Gemini JSON call asking for `max_tokens` is sent with, so the most its reply can bill:
+    1,024 at least, plus THINKING_TOKENS on a model whose hidden thoughts count against the cap (Gemini 3 and later)."""
+    return max(max_tokens, 1024) + (0 if gemini.thinking_off(model) else THINKING_TOKENS)
 
 
 class _CutOff(Exception):
@@ -214,6 +227,7 @@ class GeminiProvider:
         self._pacer = pacer
         self._clock = clock
         self._cool_until = 0.0
+        self.cut_off: list[Raw] = []
 
     MAX_TOKENS_CAP = 16000   # a reply cut off for length is retried once with twice the room, up to this
 
@@ -264,7 +278,7 @@ class GeminiProvider:
         def config():
             # Gemini 3 cannot switch thinking off and spends the output cap on hidden thoughts, so leave room for them.
             return types.GenerateContentConfig(
-                system_instruction=system, max_output_tokens=max(max_tokens, 1024) + (0 if thinking else 8192),
+                system_instruction=system, max_output_tokens=max(max_tokens, 1024) + (0 if thinking else THINKING_TOKENS),
                 response_mime_type="application/json", response_json_schema=schema,
                 **(gemini.thinking_off(model) if thinking else {}),
             )
@@ -283,14 +297,14 @@ class GeminiProvider:
                                                                    attempts=attempts, sleep=self._sleep)
         meta = getattr(resp, "usage_metadata", None)
         n_in = (getattr(meta, "prompt_token_count", 0) or 0) if meta else 0
-        n_out = ((getattr(meta, "candidates_token_count", 0) or 0)
-                 + (getattr(meta, "thoughts_token_count", 0) or 0)) if meta else 0
+        n_out = gemini.output_tokens(meta)
         cands = getattr(resp, "candidates", None) or []
         reason = str(getattr(cands[0], "finish_reason", "") or "") if cands else ""
         if any(w in reason for w in ("SAFETY", "PROHIBITED", "BLOCKLIST")) or (not cands and getattr(resp, "prompt_feedback", None)):
             raise LLMRefusal(f"{model} refused ({reason})")
         if "MAX_TOKENS" in reason:
-            raise _CutOff(n_in, n_out)
+            self.cut_off.append(Raw(text="", in_tokens=n_in, out_tokens=n_out, model=model))  # billed all the same
+            raise _CutOff()
         return Raw(text=resp.text or "", in_tokens=n_in, out_tokens=n_out, model=model)
 
 
@@ -333,6 +347,20 @@ class LLM:
         if self.on_usage:
             self.on_usage(provider, raw.model, raw.in_tokens, raw.out_tokens, usd)  # may raise SpendLimit
 
+    def _record_cut_off(self, provider: str, tier: str) -> None:
+        """Counts the replies the provider threw away for length since the last call (each at its own model's price).
+        Before, only the reply a call ended with was counted, so the dearest replies of a job, those that ran to the
+        output cap, were missing from its spend and from the caps that read it. May raise SpendLimit."""
+        waste = getattr(self.provider(provider), "cut_off", None)
+        limit: SpendLimit | None = None
+        while waste:
+            try:
+                self._record(provider, tier, waste.pop(0))
+            except SpendLimit as e:
+                limit = limit or e
+        if limit is not None:
+            raise limit
+
     async def complete_json(self, system: str, user: str, schema_model: type[T], tier: str = "fast", *,
                             max_tokens: int = 4000, effort: str = "low") -> T:
         schema = schema_model.model_json_schema()
@@ -353,9 +381,13 @@ class LLM:
                         self.active = "gemini"
                         continue
                     raise RuntimeError(f"The model provider is unavailable ({e.reason}).") from e
+                except Exception:
+                    self._settle_failed(name, tier)
+                    raise
                 finally:
                     self.in_flight -= 1
             try:
+                self._record_cut_off(name, tier)
                 self._record(name, tier, raw)
             except SpendLimit as e:
                 self.stopped = e
@@ -368,8 +400,13 @@ class LLM:
                     raise RuntimeError(f"{raw.model} returned invalid JSON") from e
                 log.warning("%s returned invalid JSON; trying once more", raw.model)
             async with self.sem:   # one more try (Gemini: on the fallback model), then give up
-                raw = await again(system, user, schema, tier, max_tokens, effort)
+                try:
+                    raw = await again(system, user, schema, tier, max_tokens, effort)
+                except Exception:
+                    self._settle_failed(name, tier)
+                    raise
             try:
+                self._record_cut_off(name, tier)
                 self._record(name, tier, raw)
             except SpendLimit as e:
                 self.stopped = e
@@ -378,6 +415,15 @@ class LLM:
                 return schema_model.model_validate_json(raw.text)
             except ValueError as e:
                 raise RuntimeError(f"{raw.model} returned invalid JSON twice") from e
+
+    def _settle_failed(self, provider: str, tier: str) -> None:
+        """A call failed: what it threw away for length on the way is still counted. A spend cap reached by that
+        stops the job (the cap, not the call's own error, is then what the caller sees)."""
+        try:
+            self._record_cut_off(provider, tier)
+        except SpendLimit as e:
+            self.stopped = e
+            raise
 
     async def __call__(self, model: str, system: str, user: str, schema_model: type[T], *,
                        max_tokens: int = 4000, effort: str = "low") -> T:
