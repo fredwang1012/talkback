@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BookChangedError, fetchTranslatedTts, fetchTts, enrichDoneNote, indexingLabel, pollIndexing, fetchBooks, pollBookStatus, pollEnrichment, startEnrichment, timedFetch, uploadBook } from "../src/api";
+import { BookChangedError, fetchRetrieve, fetchTranslatedTts, fetchTts, enrichDoneNote, indexingLabel, pollIndexing, fetchBooks, pollBookStatus, pollEnrichment, startEnrichment, timedFetch, uploadBook } from "../src/api";
 import { setAccessToken } from "../src/accessToken";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
@@ -212,5 +212,27 @@ describe("reading a book that was processed again", () => {
     const e = await fetchTts("demo", "p0c0", undefined, true).catch((x: unknown) => x);
     expect(e).not.toBeInstanceOf(BookChangedError);
     expect((e as Error).message).toContain("not pre-rendered");
+  });
+});
+
+describe("a request the server refuses as invalid (422)", () => {
+  const invalid = () => new Response(JSON.stringify({ detail: [
+    { type: "string_too_long", loc: ["body", "query"], msg: "String should have at most 500 characters", input: "x", ctx: { max_length: 500 } },
+  ] }), { status: 422 });
+
+  it("says what was wrong, not [object Object]", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => invalid()));
+    const e = await fetchRetrieve("b", "x".repeat(600), 3, "narrator").catch((x: Error) => x);
+    expect((e as Error).message).not.toContain("[object Object]");
+    expect((e as Error).message).toContain("at most 500 characters");
+    expect((e as Error).message).toContain("query");
+  });
+
+  it("an upload says which field was refused", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ detail: [
+      { type: "string_too_long", loc: ["body", "title"], msg: "String should have at most 120 characters" },
+    ] }), { status: 422 })));
+    const e = await uploadBook(new File(["x"], "a.txt"), "t".repeat(130), "", "auto").catch((x: Error) => x);
+    expect((e as Error).message).toContain("title: String should have at most 120 characters");
   });
 });
