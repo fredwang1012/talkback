@@ -4,13 +4,13 @@ No embeddings ship in the repo (index/embeddings.npy is gitignored). An upload i
 here and saves them as index/embeddings.npy, the same format preprocess/index.py writes for the shipped books, so
 retrieval.Index.load scores the upload hybrid (cosine + BM25) like a shipped book.
 """
-import asyncio
 import json
 import os
 from pathlib import Path
 
 import numpy as np
 
+from . import workers
 from .retrieval import Chunk
 
 BATCH = 32   # passages per encode call: progress and delete checks happen between batches
@@ -28,7 +28,7 @@ async def embed_chunks(chunks: list[Chunk], embedder, *, batch: int = BATCH, on_
     parts = []
     for i in range(0, total, batch):
         texts = [embed_text(c) for c in chunks[i:i + batch]]
-        parts.append(np.asarray(await asyncio.to_thread(embedder.embed_passages, texts), dtype=np.float32))
+        parts.append(np.asarray(await workers.run(workers.EMBED, embedder.embed_passages, texts), dtype=np.float32))
         if on_progress is not None:
             on_progress(min(i + batch, total), total)
     return np.vstack(parts) if parts else np.zeros((0, 0), dtype=np.float32)

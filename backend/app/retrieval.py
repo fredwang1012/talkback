@@ -4,7 +4,6 @@ HARD INVARIANT (novels): a passage is eligible only if para_end <= reader_para, 
 has upto_para <= reader_para. This is enforced here, on the server, and never delegated to the client or the model.
 Series: passages from books BEFORE this one in the same series are always eligible (the reader has finished them).
 """
-import asyncio
 import json
 import re
 from dataclasses import dataclass
@@ -14,6 +13,7 @@ from typing import Protocol
 import numpy as np
 from rank_bm25 import BM25Okapi
 
+from . import workers
 from .schema import Book
 
 DEFAULT_K = 8                  # passages per Gemini answer (/api/answer)
@@ -258,6 +258,6 @@ async def aretrieve(book: Book, index, query: str, reader_para: int, k: int = DE
     if hasattr(index, "asearch"):
         found = await index.asearch(query, reader_para, k, spoiler_safe=spoiler_safe)
     else:
-        found = await asyncio.to_thread(index.search, query, reader_para, k, spoiler_safe=spoiler_safe)
+        found = await workers.run(workers.SEARCH, index.search, query, reader_para, k, spoiler_safe=spoiler_safe)
     return _finish(book, index, found, reader_para, spoiler_safe, earlier, recap,
                    full_book=book.kind == "novel" and spoilers, max_chars=max_chars)

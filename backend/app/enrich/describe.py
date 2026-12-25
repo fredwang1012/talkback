@@ -19,6 +19,7 @@ from datetime import date
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .. import workers
 from ..config import settings
 from ..ratelimit import TokenBucket
 from . import spend
@@ -187,7 +188,7 @@ async def _parse(data: bytes, ext: str) -> tuple[str, str, str]:
         global _parsing
         _parsing -= 1
 
-    fut = asyncio.ensure_future(asyncio.to_thread(parts, data, ext))
+    fut = asyncio.ensure_future(workers.run(workers.DESCRIBE, parts, data, ext))
     fut.add_done_callback(release)
     try:
         return await asyncio.wait_for(asyncio.shield(fut), PARSE_TIMEOUT_S)
