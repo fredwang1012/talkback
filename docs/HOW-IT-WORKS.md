@@ -347,7 +347,10 @@ voice), any change in delivery, voice or speed gets new audio, and anything unch
 
 `/api/tts` (`main.tts`): resolves voice = `voice_override` (the browser's cast resolver) or `cast.voice_for` or the
 chunk's voice; refuses unknown voices (stops cache-minting with arbitrary ids); cache misses consume `tts_bucket`
-(120/min); `cached_only` (demo) returns 409 for un-rendered lines. Boson client: max 4 TTS calls at once
+(120/min); `cached_only` (demo) returns 409 for un-rendered lines. The page also sends the chunk's `char_start` / `char_end`
+(optional): when the book's chunk with that id no longer covers that part of its paragraph, or is gone, the answer is
+409 with `detail.code = "book_changed"` before any speech is made (see "A book processed again while it is open"
+below). Boson client: max 4 TTS calls at once
 (`TTS_SEMAPHORE`), retries transient errors 4 times (Retry-After or 2^n × jitter, cap 30 s), never retries
 `insufficient_quota` (402 to the client).
 
@@ -438,7 +441,7 @@ sequenceDiagram
   participant S as /api/tts
   participant C as tts_cache
   participant B as Boson TTS
-  R->>S: POST {book_id, chunk_id, voice_override, speed?}
+  R->>S: POST {book_id, chunk_id, char_start, char_end, voice_override, speed?}
   S->>C: cache_key(tts_text, voice)
   alt miss
     C->>B: /v1/audio/speech (higgs-tts-3, mp3, timestamps)
@@ -474,7 +477,15 @@ sequenceDiagram
    keeps playing until the new audio is ready, then `voiceSwitch.resumeTime` continues at the same word index in the
    new audio.
 7. Autoplay blocks (`NotAllowedError`) set a "tap to play" notice instead of an error.
-8. Position is saved to localStorage `talkback:pos:<bookId>` on every index change (not in demo).
+8. Position is saved to localStorage `talkback:pos:<bookId>` on every index change (not in demo), as
+   `index:paragraph:char_start`. When the chunk at that index is no longer that part of that paragraph (the book was
+   processed since), `position.loadPosition` finds the place again by paragraph and offset (`placeOf`), never ahead
+   of the paragraph that was being read. A bare index saved by an older page is used as it is.
+   **A book processed again while it is open** (the dialogue split lands while someone reads with the narrator, or a
+   chunk-rule upgrade runs): chunk ids (`p<para>c<n>`) are reused for other text, so `/api/tts` refuses a chunk whose
+   span differs (`BookChangedError` in `api.ts`). `Reader.tsx` loads the book again, keeps the sentence by paragraph
+   and offset, lets the sentence being read finish (the refusal usually comes from audio fetched ahead), and reads on;
+   at most one reload per 15 s.
 9. `readerPara = chunks[index].para` drives the spoiler limit everywhere (it never runs ahead of the chunk).
 
 **Lip-sync in read mode**: see section 9. The engine opens each chunk's clip together with its
@@ -943,7 +954,7 @@ sequenceDiagram
   participant P as SentencePlayer + FaceSync
   T->>A: {book_id, query, reader_para, speaker_id, spoilers, history}
   A->>A: translate? -> aretrieve (spoiler-safe) -> build_answer_prompt
-  A->>G: generate_content_stream (max 700 tokens, thinking 0, [google_search])
+  A->>G: generate_content_stream (700 answer tokens, thinking 0 or room for it, [google_search])
   G-->>A: text chunks
   A-->>T: {"type":"sentence","text":..,"emotion":..} per sentence
   T->>S: speak(text, voice, emotion, language)
@@ -951,7 +962,9 @@ sequenceDiagram
   A-->>T: {"type":"sources"...} then {"type":"done"}
 ```
 
-`GeminiAnswerer.stream_sentences` (`gcp/llm.py`): `max_output_tokens` 700, `thinking_budget` 0 (retried without it
+`GeminiAnswerer.stream_sentences` (`gcp/llm.py`): `max_output_tokens` 700 (`gemini.ANSWER_TOKENS`) plus 2,048
+(`gemini.THINKING_ROOM`) for a model that cannot switch its thinking off (Gemini 3: the hidden thoughts come out of
+the same limit, and are counted and billed as output, `gemini.output_tokens`), `thinking_budget` 0 (retried without it
 for models that reject it), sentences split at `. ! ? 。！？` + whitespace, interactive lane of the pacer with
 retries **only before the first token** (a stream that broke mid-answer is not replayed). The browser shows a toast if
 no sentence arrives within 15 s (`firstSentenceTimeoutMs`) and speaks sentences in order while prefetching the next 3
@@ -1318,7 +1331,7 @@ against $0.30 / $2.50; retires 2027-05-07 or later). The LLM interface has two t
 
 - **Resume on restart** (`processing._resume_enrichments`, at startup): uploads whose status.json says enrichment is
   running/queued are restarted with `resume=True` (stages already saved are not paid again: a book with characters skips
-  the cast; with summaries, it skips cast and segmentation). PER_USER: run as the owner from `owner.txt`; unknown owner ->
+  the cast; a book marked `segmented` skips the dialogue split, the largest cost; with summaries, it skips all three). PER_USER: run as the owner from `owner.txt`; unknown owner ->
   left retryable. `UPLOAD_ENRICH=false` -> error "turned off". Caps re-checked (-> `refused`).
 - **Retry limits**: `MAX_ENRICH_RETRIES = 3`, persisted as `enrich_retries` in status.json. **A resume counts as an
   attempt before it runs** (a book that crashes the process is not resumed forever). Past the limit: "Character
@@ -1327,12 +1340,15 @@ against $0.30 / $2.50; retires 2027-05-07 or later). The LLM interface has two t
   `error` or `refused` (and `awaiting_confirmation`), uploads only, signed in; 409 while any job runs; caps re-checked.
 - **Status after a crash** (`main.book_status`): a book not in memory whose status says running reads as "Character
   processing was interrupted; you can try again"; an indexing job that was running reads as error "Search indexing
-  was interrupted" (BM25 keeps serving).
+  was interrupted" (BM25 keeps serving). At startup `processing._settle_interrupted_indexes` writes that into
+  status.json (state "running" or "queued" becomes "error", or "done" when the local vectors were already saved), so the
+  interrupted index is rebuilt by the startup retry below and never read back as a live job that blocks deleting the book.
 - **Refused**: a cap stop (`SpendLimit`) ends the job with status `refused` (BUDGET_USED / TOO_LONG). The pipeline
   comment calls it "final: no retry", but `start_enrichment` does accept a retry once the caps allow (re-checked).
 - **Cumulative per-book spend**: `enrich/spend.py` keeps `books[book_id]` totals across every run; `check_caps` adds it to
   the estimate; a running job stops when that book's real spend passes 1.25 × the per-book cap (`BOOK_CAP_MARGIN`).
-- **Index failure handling + startup re-index**: `_retry_failed_indexes` rebuilds at most 20 books per start whose index
+- **Index failure handling + startup re-index** (`processing.run_startup_jobs`: interrupted index states are settled
+  first, then the jobs below run): `_retry_failed_indexes` rebuilds at most 20 books per start whose index
   state is "error" (`MAX_STARTUP_REINDEX`), once per start; on success an "index pending" done message is upgraded to
   READY. `_settle_index_only_failures` turns old "stopped early at index" errors into done when characters and summaries
   exist.
