@@ -51,7 +51,15 @@ export class RingPlayer {
       // breaks the sample-counting we rely on in Part 2.
       this.closed = false;
       const ctx = new AudioContext({ sampleRate: AUDIO_RATE });
-      await addWorkletModule(ctx, playbackWorkletSource);
+      try {
+        await addWorkletModule(ctx, playbackWorkletSource);
+      } catch (e) {
+        // A start that failed is not kept: the promise would reject every later press to talk until the page is
+        // loaded again, and its context would stay open (browsers allow only a few).
+        this.initPromise = null;
+        await ctx.close().catch(() => {});
+        throw e;
+      }
       // close() ran while the worklet was loading (React StrictMode mounts, then unmounts): do not leak this context.
       if (this.closed) { await ctx.close().catch(() => {}); return; }
 
