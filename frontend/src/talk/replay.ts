@@ -4,6 +4,7 @@
  * Realtime PCM chunks. Replaying costs nothing. Only one reply plays at a time.
  */
 import { AUDIO_RATE } from "../audio/constants";
+import { isPlayInterrupted } from "../audio/mediaErrors";
 import type { Clip, SentenceSpeaker } from "./sentencePlayer";
 
 export const MAX_REPLAYS = 20;
@@ -142,11 +143,12 @@ export function runPcm(chunks: string[], make: (url: string) => HTMLAudioElement
     finish = resolve;
     audio.onended = () => resolve();
     audio.onerror = () => reject(new Error("Could not replay the reply."));
-    Promise.resolve(audio.play()).catch(reject);
+    // paused before the first sound: the browser rejects this play(); the replay is paused, not broken
+    Promise.resolve(audio.play()).catch((e) => { if (!isPlayInterrupted(e)) reject(e); });
   }).finally(() => URL.revokeObjectURL(url));
   return {
     done, stop: () => { audio.onended = null; audio.pause(); finish(); },
     pause: () => audio.pause(),
-    resume: () => { Promise.resolve(audio.play()).catch(() => audio.onerror?.(new Event("error"))); return true; },
+    resume: () => { Promise.resolve(audio.play()).catch((e) => { if (!isPlayInterrupted(e)) audio.onerror?.(new Event("error")); }); return true; },
   };
 }

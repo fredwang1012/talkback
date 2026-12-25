@@ -12,6 +12,11 @@ export function isAutoplayBlock(e: unknown): boolean {
   return isNotAllowed(e);
 }
 
+/** play() was interrupted by a pause() before the first sound: the element is fine, and the next play() starts it. */
+export function isPlayInterrupted(e: unknown): boolean {
+  return typeof e === "object" && e !== null && (e as { name?: string }).name === "AbortError";
+}
+
 /** Plain explanation for a getUserMedia failure, with how to fix it. */
 export function micErrorMessage(e: unknown): string {
   const name = typeof e === "object" && e !== null ? (e as { name?: string }).name : undefined;
