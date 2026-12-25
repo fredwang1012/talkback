@@ -300,21 +300,32 @@ export default function Reader({ bookId }: { bookId: string }) {
 
   // The reader tools a character can call (#72): the snapshot and the actions read the latest state through refs, so
   // the runner handed to the talk loop never goes stale. The spoiler guard lives in runTool.
+  // One answer can call two tools before the page renders again ("two voices, with the female narrator", "go back to
+  // chapter 1 and bookmark it"): the place, the cast and the speed a tool set are kept in `toolNow` at once, so the
+  // next call starts from them and not from the last render (it undid the first change, or bookmarked the old place).
   const toolDeps = useRef<{ ctx: () => ToolContext; act: ToolActions } | null>(null);
+  const toolNow = useRef({ cast, speed });
+  toolNow.current = { cast, speed };
   toolDeps.current = book ? {
     ctx: () => ({
       bookId: book.id, kind: book.kind, sections: book.sections, paragraphs: book.paragraphs, characters: book.characters, chunks,
       index: indexRef.current, readerPara: readerPara(chunks, indexRef.current), spoilers: spoilers && book.kind === "novel",
       playing: engineRef.current ? ["playing", "loading"].includes(engineRef.current.snapshot().state) : playingRef.current,
-      speed, speeds: SPEEDS, voiceMode: voiceMode(cast), narrator: narratorGender(cast), inSeries: !!book.series,
+      speed: toolNow.current.speed, speeds: SPEEDS, voiceMode: voiceMode(toolNow.current.cast),
+      narrator: narratorGender(toolNow.current.cast), inSeries: !!book.series,
       textbook: book.kind === "textbook",
     }),
     act: {
-      seek: (i) => { lastManualScroll.current = 0; const next = clampIndex(i, chunks.length); if (engineRef.current) engineRef.current.seek(next); else setIndex(next); },
+      seek: (i) => {
+        lastManualScroll.current = 0;
+        const next = clampIndex(i, chunks.length);
+        indexRef.current = next;
+        if (engineRef.current) engineRef.current.seek(next); else setIndex(next);
+      },
       pause: () => (engineRef.current ? engineRef.current.pause() : setPlaying(false)),
-      setVoiceMode: (m) => changeCast(withVoiceMode(cast, m)),
-      setNarrator: (g) => changeCast({ ...cast, narrator_gender: g }),
-      setSpeed,
+      setVoiceMode: (m) => { const next = withVoiceMode(toolNow.current.cast, m); toolNow.current.cast = next; changeCast(next); },
+      setNarrator: (g) => { const next = { ...toolNow.current.cast, narrator_gender: g }; toolNow.current.cast = next; changeCast(next); },
+      setSpeed: (v) => { toolNow.current.speed = v; setSpeed(v); },
       openRecap: (scope, section) => recap(section ? { scope: "chapter", label: "Chapter recap", section: section.id }
         : { scope, label: scope === "chapter" ? (book.kind === "textbook" ? "This chapter" : "Last chapter") : scope === "book" ? "This book so far" : "The series so far" }),
       showCast: () => setLabOpen(true),
