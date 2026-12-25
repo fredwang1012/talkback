@@ -24,10 +24,10 @@
     "@types/react-dom": "^19.2.7",
     "@vitejs/plugin-react": "^6.3.1",
     "jsdom": "^31.3.0",
-    "oxlint": "^1.98.0",
+    "oxlint": "^1.99.0",
     "tailwindcss": "^4.3.3",
-    "typescript": "~7.0.2",
-    "vite": "^8.4.4",
+    "typescript": "~7.1.2",
+    "vite": "^8.4.5",
     "vitest": "^5.1.2"
   }
 }
