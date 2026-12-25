@@ -1,11 +1,15 @@
 """Position picking and prompt building for preprocess/demo_questions.py. No network."""
+import json
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "preprocess"))
-from demo_questions import DemoSet, SYSTEM, available_characters, build_user, pick_positions, render_markdown, validate  # noqa: E402
+import demo_questions  # noqa: E402
+from demo_questions import (DemoSet, SYSTEM, available_characters, build_user, merge_sets, pick_positions,  # noqa: E402
+                            render_markdown, validate)
 
 from app.schema import Book, Character, Paragraph, Section, Summary  # noqa: E402
 
@@ -69,3 +73,36 @@ def test_render_has_no_answer_for_future():
              "character": {"id": "a", "name": "Anna", "question": "cq"}}]}]
     md = render_markdown(data)
     assert "fq" in md and "Expected: a1" in md and "Ask Anna: cq" in md
+
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+def test_committed_sample_holds_only_public_domain_books():
+    """data/demo/questions.json is public with the repo: it may only quiz books whose text ships with it."""
+    sample = json.loads((REPO / demo_questions.SAMPLE).read_text(encoding="utf-8"))
+    assert sample, "the committed sample is empty"
+    for entry in sample:
+        book = REPO / "data/books" / entry["book_id"] / "book.json"
+        assert book.exists(), f"{entry['book_id']} does not ship with the repo"
+        licence = json.loads(book.read_text(encoding="utf-8"))["license"]
+        assert licence.startswith("Public domain"), f"{entry['book_id']} is not a public-domain book"
+
+
+def test_generated_output_goes_to_an_ignored_folder():
+    assert demo_questions.PRIVATE_DIR != str(Path(demo_questions.SAMPLE).parent)
+    if not (REPO / ".git").exists():
+        pytest.skip("not a git checkout")
+    for name in ("questions.json", "DEMO.md"):
+        path = f"{demo_questions.PRIVATE_DIR}/{name}"
+        ignored = subprocess.run(["git", "check-ignore", "-q", path], cwd=REPO)
+        assert ignored.returncode == 0, f"{path} must be git-ignored"
+    assert subprocess.run(["git", "check-ignore", "-q", demo_questions.SAMPLE], cwd=REPO).returncode == 1
+
+
+def test_merge_keeps_sample_and_earlier_books_and_replaces_redone_ones():
+    sample = [{"book_id": "alice", "v": "sample"}]
+    previous = [{"book_id": "alice", "v": "sample"}, {"book_id": "b1", "v": "old"}, {"book_id": "b2", "v": "old"}]
+    merged = merge_sets(sample, previous, [{"book_id": "b1", "v": "new"}])
+    assert merged == [{"book_id": "alice", "v": "sample"}, {"book_id": "b2", "v": "old"}, {"book_id": "b1", "v": "new"}]
+    assert merge_sets(sample, [], []) == sample

@@ -53,6 +53,10 @@ logs/
 
 # spoiler-eval reports quote copyrighted book text
 data/eval/
+# demo questions generated from your own books (preprocess/demo_questions.py). data/demo/questions.json is the
+# committed sample and holds public-domain books only (backend/tests/test_demo_questions.py checks it)
+data/demo/private/
+data/demo/DEMO.md
 
 # probe recordings
 scripts/captures/*.mp3
