@@ -185,6 +185,15 @@ class ClaudeProvider:
         return Raw(text=text, in_tokens=n_in, out_tokens=n_out, model=model)
 
 
+THINKING_TOKENS = 8192   # room in max_output_tokens for the hidden thoughts of a model that cannot switch them off
+
+
+def output_cap(model: str, max_tokens: int) -> int:
+    """The max_output_tokens a Gemini JSON call asking for `max_tokens` is sent with, so the most its reply can bill:
+    1,024 at least, plus THINKING_TOKENS on a model whose hidden thoughts count against the cap (Gemini 3 and later)."""
+    return max(max_tokens, 1024) + (0 if gemini.thinking_off(model) else THINKING_TOKENS)
+
+
 class _CutOff(Exception):
     """Gemini stopped at max_output_tokens (finish_reason MAX_TOKENS): the JSON is incomplete."""
 
@@ -269,7 +278,7 @@ class GeminiProvider:
         def config():
             # Gemini 3 cannot switch thinking off and spends the output cap on hidden thoughts, so leave room for them.
             return types.GenerateContentConfig(
-                system_instruction=system, max_output_tokens=max(max_tokens, 1024) + (0 if thinking else 8192),
+                system_instruction=system, max_output_tokens=max(max_tokens, 1024) + (0 if thinking else THINKING_TOKENS),
                 response_mime_type="application/json", response_json_schema=schema,
                 **(gemini.thinking_off(model) if thinking else {}),
             )

@@ -39,7 +39,7 @@ from .config import settings
 from .enrich import describe as describe_mod
 from .enrich import detect as detect_mod
 from .enrich import equations, pipeline, series_early, series_link, spend, textbook
-from .enrich.llm import CHARS_PER_TOKEN, SpendLimit, make_llm, price_usd
+from .enrich.llm import CHARS_PER_TOKEN, SpendLimit, enrich_gemini_model, make_llm, output_cap, price_usd
 from . import face_detect, gemini, multilingual
 from .voiceface import emotion
 from .personas import build_answer_prompt
@@ -866,8 +866,10 @@ async def public_answer(req: AnswerRequest, request: Request):
 
 async def _single_call(system: str, user, schema, *, in_chars: float, max_out: int, seconds: float):
     """One Gemini call counted on the daily answer budget: the worst case is reserved first and the real cost settled
-    after (the worst case when the call failed without reporting usage). Raises PublicError; never leaks details."""
-    worst = price_usd("gemini", "fast", int(in_chars / CHARS_PER_TOKEN) + 1, max_out)
+    after (the worst case when the call failed without reporting usage). Raises PublicError; never leaks details.
+    The worst case is the reply cap the call is really sent with (output_cap: 1,024 tokens at least, plus the room for
+    hidden thoughts), not the `max_out` the answer needs."""
+    worst = price_usd("gemini", "fast", int(in_chars / CHARS_PER_TOKEN) + 1, output_cap(enrich_gemini_model(), max_out))
     token = answer_budget.reserve(worst)
     if token is None:
         raise PublicError(402, "daily_cap", MSG_DAILY_CAP)

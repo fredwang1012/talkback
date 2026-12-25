@@ -292,6 +292,31 @@ def test_failed_or_abandoned_answer_charges_the_reservation(pub, monkeypatch):
     assert 0 < public_api.answer_budget.spent() - before < worst      # real usage (1000 in, 100 out) is cheaper
 
 
+@pytest.mark.parametrize("model, thoughts", [("gemini-3.5-flash-lite", True), ("gemini-2.5-flash-lite", False)])
+def test_a_small_call_reserves_what_the_model_may_really_bill(pub, monkeypatch, model, thoughts):
+    """The reply cap a JSON call is sent with is 1,024 tokens at least, plus room for hidden thoughts on a model that
+    cannot switch them off. The reservation named the 200 tokens the answer needs, a fraction of what a call can cost."""
+    from app.enrich import llm as llm_mod
+    monkeypatch.setattr(settings, "gemini_model", model)
+    monkeypatch.setattr(settings, "enrich_gemini_model", "")
+    monkeypatch.setattr(public_api, "small_bucket", TokenBucket(1000, 60))
+    held = []
+
+    class Boom(FakeProvider):
+        async def complete(self, *a, **k):
+            held.append(public_api.answer_budget.reserved)
+            raise RuntimeError("upstream")                      # no usage ever arrives
+
+    monkeypatch.setattr(public_api, "make_llm", lambda *a, **k: LLM("gemini", {"gemini": Boom()}))
+    cap = llm_mod.output_cap(model, 200)
+    assert cap == 1024 + (llm_mod.THINKING_TOKENS if thoughts else 0)
+    worst = public_api.price_usd("gemini", "fast", 1, cap)
+    r = pub.post("/api/public/detect", json={"text": "Chapter 1. It was a dark night."})
+    assert r.status_code == 502
+    assert held and held[0] >= worst                             # held while the call ran
+    assert public_api.answer_budget.spent() >= worst and public_api.answer_budget.reserved == 0
+
+
 def test_concurrent_answer_streams_are_capped(pub):
     for i in range(public_api.MAX_ANSWER_STREAMS):
         assert public_api._take_stream_slot()
