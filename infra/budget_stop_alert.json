@@ -1,0 +1,20 @@
+{
+  "displayName": "budget-stop failed or acted",
+  "documentation": {
+    "content": "The budget hard stop logged a warning or an error. ERROR: the budget was not checked, or billing could not be disabled and is STILL ON: check the spend and unlink billing by hand if needed. WARNING: billing was disabled, DRY_RUN is on, or the function could not be called.",
+    "mimeType": "text/markdown"
+  },
+  "conditions": [
+    {
+      "displayName": "budget-stop log at WARNING or above",
+      "conditionMatchedLog": {
+        "filter": "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"budget-stop\" AND severity>=WARNING"
+      }
+    }
+  ],
+  "combiner": "OR",
+  "alertStrategy": {
+    "notificationRateLimit": { "period": "3600s" },
+    "autoClose": "604800s"
+  }
+}

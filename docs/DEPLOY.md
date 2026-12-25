@@ -29,8 +29,8 @@ with its roles, bucket `gs://frederick-talkback-data`.
    - deploys service `talkback` with `RETRIEVAL_BACKEND=vertex`, the secret as `BOSON_API_KEY`, the env vars
      `UPLOAD_LLM=gemini`, `ENRICH_GEMINI_MODEL` (empty unless you export it: book processing then runs on `GEMINI_MODEL`,
      `gemini-3.5-flash-lite`, like answers; Vertex AI retired the old `gemini-2.5-flash-lite` on 2026-10-20), `UPLOAD_ENRICH=true`, `UPLOAD_CONFIRM=false`, `UPLOAD_BOOK_CAP_USD` and `UPLOAD_TOTAL_CAP_USD`
-    (default 1000 in the script; export lower values, e.g. 4 and 15 as in the
-     code, to restore them), `GROUNDED_DAILY_CAP` (default 100000 in the script, 100 in code), `USAGE_LOG_FILE=false`
+    (4 and 15, as in the code; export higher values to raise them on purpose), `GROUNDED_DAILY_CAP` (100, as in the
+     code), `USAGE_LOG_FILE=false`
     (usage lines go to Cloud Logging only; appending to `usage.jsonl` on the gcsfuse mount rewrites the whole object
      each time), the per-account settings below, the bucket mounted at `/app/data` (the whole data dir), and
      `--no-allow-unauthenticated --iap` (Google sign-in, see Access control).
@@ -80,10 +80,80 @@ deployed UI is same-origin, so the script leaves it at the default; add origins 
 - Set a monthly spend cap in the Boson workspace and a budget alert on the GCP project.
 - Keep IAP on (or the access token set on another host). Rate limits (token mint 10/min, TTS cache misses 120/min,
   clone 5/min, answer 20/min) are per account or per IP.
-- The in-app upload caps are lifted to $1000 by the deploy script, so the Boson workspace cap and the GCP budget
-  hard stop (`infra/budget_stop`) are the real limits there. Export lower `UPLOAD_*_CAP_USD` values before deploying
-  to restore them.
+- The in-app caps are the first limit: the deploy scripts use the code's defaults unless you export other values. The
+  Boson workspace cap and the budget hard stop below are the outer ones. A service deployed before Dec 25, 2026 still
+  runs with the old $1000 caps until the next deploy. `UPLOAD_TOTAL_CAP_USD` counts all upload spend so far (kept in
+  `data/usage`), so if that is already over $15, new books are refused until you raise it.
 - Demo mode (`?demo=1`) serves pre-rendered audio only and never calls Boson for speech.
+
+### Budget hard stop (`infra/budget_stop`)
+
+A Cloud Billing budget sends its status to a Pub/Sub topic several times a day, and the Cloud Run function `budget-stop`
+unlinks billing from the project once the cost reaches the budget. **Everything paid in the project stops, and Google may
+delete resources while billing is off.** To resume, link billing again in the console.
+
+It is a backstop, not an exact limit. Costs reach the budget with a delay (hours), so spending goes on for a while after
+the line is crossed: set the budget below what you can afford to lose. It does not cover Boson, which has its own cap.
+
+Setup, once (the project, the billing account id and the email address are yours to fill in):
+
+```bash
+PROJECT=frederick-talkback REGION=us-central1 BILLING_ACCOUNT=XXXXXX-XXXXXX-XXXXXX EMAIL=you@example.com
+SA=budget-stop@${PROJECT}.iam.gserviceaccount.com
+
+gcloud services enable cloudbilling.googleapis.com billingbudgets.googleapis.com cloudfunctions.googleapis.com \
+  cloudbuild.googleapis.com run.googleapis.com eventarc.googleapis.com pubsub.googleapis.com monitoring.googleapis.com --project "$PROJECT"
+gcloud pubsub topics create budget-alerts --project "$PROJECT"
+
+# its own account: may read the project and unlink its billing, nothing else
+gcloud iam service-accounts create budget-stop --display-name "Budget hard stop" --project "$PROJECT"
+gcloud projects add-iam-policy-binding "$PROJECT" --member "serviceAccount:$SA" --role roles/billing.projectManager
+gcloud projects add-iam-policy-binding "$PROJECT" --member "serviceAccount:$SA" --role roles/browser
+
+# DRY_RUN=true first; --retry delivers a failed notification again
+gcloud functions deploy budget-stop --gen2 --project "$PROJECT" --region "$REGION" --runtime python312 \
+  --source infra/budget_stop --entry-point stop_billing --trigger-topic budget-alerts --retry \
+  --service-account "$SA" --trigger-service-account "$SA" --set-env-vars "TARGET_PROJECT=$PROJECT,DRY_RUN=true"
+gcloud run services add-iam-policy-binding budget-stop --project "$PROJECT" --region "$REGION" \
+  --member "serviceAccount:$SA" --role roles/run.invoker   # the trigger may call the function
+
+gcloud billing budgets create --billing-account "$BILLING_ACCOUNT" --display-name "Talkback hard stop" \
+  --budget-amount 50USD --filter-projects "projects/$PROJECT" --threshold-rule percent=0.5 --threshold-rule percent=1.0 \
+  --notifications-rule-pubsub-topic "projects/$PROJECT/topics/budget-alerts"
+
+# an email when the function fails, may not be called, or stops billing (its log at WARNING and above)
+CHANNEL=$(gcloud beta monitoring channels create --project "$PROJECT" --type email --display-name "Budget stop" \
+  --channel-labels "email_address=$EMAIL" --format "value(name)")
+gcloud monitoring policies create --project "$PROJECT" --policy-from-file infra/budget_stop_alert.json --notification-channels "$CHANNEL"
+```
+
+Check it before you trust it. Send a notification that is over the budget (nothing is unlinked while `DRY_RUN=true`),
+then one without a budget amount:
+
+```bash
+gcloud pubsub topics publish budget-alerts --project "$PROJECT" --message '{"costAmount": 51, "budgetAmount": 50, "currencyCode": "USD"}'
+gcloud pubsub topics publish budget-alerts --project "$PROJECT" --message '{"costAmount": 51}'
+gcloud functions logs read budget-stop --gen2 --project "$PROJECT" --region "$REGION" --limit 20
+```
+
+The log must show `DRY_RUN: over budget, but billing was left on`, then an `ERROR` that says the budget was not checked,
+and the email must arrive. Then deploy again with `DRY_RUN=false`. The second message is delivered again until the
+subscription gives up (up to 7 days); to end it sooner, purge the function's subscription
+(`gcloud pubsub subscriptions list`, then `gcloud pubsub subscriptions seek NAME --time=$(date -u +%Y-%m-%dT%H:%M:%SZ)`).
+
+A dry run proves the notifications, the reading of the billing state and the alert. It does not prove the permission to
+unlink: check that `gcloud projects get-iam-policy "$PROJECT"` lists the account under `roles/billing.projectManager`.
+
+What the function does with a notification:
+
+| Notification | Result |
+| --- | --- |
+| cost below the budget | logged, nothing else |
+| cost at or above the budget | billing is unlinked (`WARNING`; with `DRY_RUN=true` only the warning) |
+| no usable cost or budget amount | `ERROR`, the run fails: never read as "under budget" |
+| the billing API fails, or billing stays on | `ERROR` with `BILLING IS STILL ON`, the run fails and is tried again |
+
+Tests: `uv run --no-project --with-requirements infra/budget_stop/requirements.txt --with pytest pytest infra/tests`.
 
 ## Other hosts (Railway, Fly, Render)
 
@@ -163,8 +233,8 @@ the crop), and textbook equation readings: `POST /api/public/equations` (a ticke
 memory for 30 minutes, never logs request bodies (they may contain book text), and never decides what a reader may see:
 the local app sends already spoiler-filtered passages.
 
-Limits, all enforced by the service. The dollar figures below are the code defaults; `deploy_public_api.sh` sets
-every `PUBLIC_*_CAP_USD` to 1000 unless you export lower values (e.g. 1.5/10/2/2) before deploying:
+Limits, all enforced by the service. The dollar figures below are the code defaults, and `deploy_public_api.sh`
+uses the same ones unless you export other `PUBLIC_*_CAP_USD` values before deploying:
 - Per book: estimate at most $1.5 (`PUBLIC_BOOK_CAP_USD`); a running job also stops at 1.25 times that.
 - Cumulative enrichment spend at most $10 (`PUBLIC_TOTAL_CAP_USD`, persisted). Admission counts the unspent estimates of
   running jobs, so concurrent jobs cannot overshoot it.

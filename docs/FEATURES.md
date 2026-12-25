@@ -240,7 +240,7 @@ Tests: the backend runs about 1,590 tests in 98 files (pytest, every provider fa
 | C6 | Access-code gate | `TALKBACK_ACCESS_TOKEN` gates paid endpoints. The page asks for the code and has "Forget access code on this device" | — | works (no longer deployed; IAP replaced it) | [main.require_access, fe/accessToken.ts] |
 | C7 | Keys stay on the server | The browser gets only ephemeral Realtime keys. Secrets are hidden from the settings repr | — | works | [config.py repr=False, /api/realtime/token] |
 | C8 | Rate limits | Per IP or account token buckets: token 10/min, TTS misses 120, clone 5, answer 20, retrieve 30, upload 6, describe 12, avatar 12, face 10, face-detect 12, read chunks 30. Trusted proxy uses the right-most XFF | — | works | [be/ratelimit.py, be/deps.py, be/voiceface/deps.py] |
-| C9 | Upload spend caps | Per-book estimate cap ($4) and cumulative cap ($15), persisted | — | partial (**live deploy lifts both to $1000** and grounded cap to 100,000 for the hackathon) | [enrich/spend.py, deploy_cloudrun.sh L91] |
+| C9 | Upload spend caps | Per-book estimate cap ($4) and cumulative cap ($15), persisted | — | works (the hackathon deploy ran with $1000 caps until the next deploy) | [enrich/spend.py, deploy_cloudrun.sh] |
 | C10 | Small-call caps | Describe and face-detect reserve cost in the upload budget, with global bucket and daily caps. Grounded answers 100/day | — | works | [describe.py, face_detect.py, daily_count.py] |
 | C11 | Kill switches | `UPLOAD_ENRICH`, `WEB_SEARCH`, `AUTO_RECHUNK`, `MINOR_VOICES`, remove `PUBLIC_API_URL`, close the public service (IAM), budget stop | — | works | [config.py] |
 | C12 | Lip-sync isolation | `face_id` is resolved only in the caller's library. Clips are served only to their owner | — | works | [voiceface/routes/avatar._lipsync_face, LipsyncFiles] |
@@ -273,7 +273,7 @@ Same image with `PUBLIC_API=true` (entry `app.asgi:app`), Cloud Run service `tal
 | D4 | Deploy script | Prints its plan by default and runs only with `--yes`. Refuses a dirty tree. Rsyncs `data/books` except `u-*` and `cast_settings.json`. Image tagged by git sha. Sets env (per-user, caps) | gcloud | works | [deploy_cloudrun.sh] |
 | D5 | Public service deploy | Builds if needed, deploys closed (`--no-allow-unauthenticated`) and prints the URL | — | works | [scripts/deploy_public_api.sh] |
 | D6 | Secrets | Boson key (and the legacy access token) live in Secret Manager | **Secret Manager** | works | [deploy_cloudrun.sh] |
-| D7 | Budget hard stop | A $50 budget triggers Pub/Sub, and a Cloud Run function unlinks billing at 100% | Budgets, Pub/Sub, Cloud Functions | works | [infra/budget_stop/main.py] |
+| D7 | Budget hard stop | A $50 budget triggers Pub/Sub, and a Cloud Run function unlinks billing at 100%. A notice it cannot read or a failed call is an error with an alert | Budgets, Pub/Sub, Cloud Functions | works | [infra/budget_stop/main.py] |
 | D8 | Usage logging | Every paid call is logged (Gemini, embeddings, Claude, Boson), to Cloud Logging when deployed. `scripts/usage.py` prints a spend report | — | works | [be/usage.py, scripts/usage.py] |
 | D9 | Startup warm-up | Health check. Rechunk upgrades, series reconciliation, enrichment resume and failed re-index all start at boot | — | works | [main.py lifespan, /api/health] |
 
