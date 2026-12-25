@@ -85,12 +85,57 @@ READER_TONE_RULE = ("Notice the reader's mood from how they word their question 
                     "your reply react to it as yourself.")
 
 
+def _passage(p: dict) -> str:
+    return f"[{p['book'] + ', ' if p.get('book') else ''}¶{p['para_start'] + 1}-{p['para_end'] + 1}] {p['text']}"
+
+
 def format_passages(passages: list[dict]) -> str:
+    return "\n\n".join(map(_passage, passages)) if passages else "(nothing relevant)"
+
+
+CUT = "... "   # stands where the start of a text was left out
+
+
+def _tail(text: str, room: int) -> str:
+    """The end of `text` (the part nearest the reader) in at most `room` characters, from a whole word on."""
+    if len(text) <= room:
+        return text
+    if room <= len(CUT):
+        return ""
+    kept = text[-(room - len(CUT)):]
+    _, space, rest = kept.partition(" ")
+    return CUT + (rest if space and rest else kept)
+
+
+def _fit(story: str, passages: list[dict], room: int, reader_para: int | None) -> tuple[str, list[dict]]:
+    """The story notes and the passages (in their given order) that go into `room` characters.
+
+    What is furthest from the reader goes first: the passage they are at is kept above all, then the notes and the other
+    passages share what is left, the notes losing their beginning and the passages the furthest one (earlier books count
+    as furthest). `reader_para` None: unknown, the last passage is the nearest (they come in book order)."""
+    if len(story) + len(format_passages(passages)) <= room:
+        return story, passages
     if not passages:
-        return "(nothing relevant)"
-    return "\n\n".join(
-        f"[{p['book'] + ', ' if p.get('book') else ''}¶{p['para_start'] + 1}-{p['para_end'] + 1}] {p['text']}"
-        for p in passages)
+        return _tail(story, room - len(format_passages([]))), passages
+    last = max((p["para_end"] for p in passages if not p.get("book")), default=0)
+    at = last if reader_para is None else reader_para
+    order = sorted(range(len(passages)), key=lambda i: (bool(passages[i].get("book")), abs(at - passages[i]["para_end"]), -i))
+    kept: dict[int, dict] = {}
+    left = room
+    reserve = 0   # for the notes, once the nearest passage is in
+    for n, i in enumerate(order):
+        p = passages[i]
+        size = len(_passage(p)) + (2 if kept else 0)
+        if n == 0 and size > left:   # even this one is too long: its end is what the reader has just read
+            p = {**p, "text": _tail(p["text"], left - (size - len(p["text"])))}
+            size = len(_passage(p))
+        if size > left - reserve:
+            break
+        kept[i] = p
+        left -= size
+        if n == 0:
+            reserve = min(len(story), left // 2)
+    return _tail(story, left), [kept[i] for i in sorted(kept)]
 
 
 REALTIME_EMOTION_RULE = "Let the feeling of what you say show in your voice, as you would if you were really there."
@@ -137,28 +182,37 @@ def language_rule(book: Book, reply: str | None) -> str:
 
 def build_instructions(book: Book, speaker_id: str, story_so_far: str, passages: list[dict],
                        limit: int = MAX_INSTRUCTIONS_CHARS, *, spoilers: bool = False,
-                       reply_language: str | None = None, voice_emotion: bool = False) -> str:
+                       reply_language: str | None = None, voice_emotion: bool = False,
+                       reader_para: int | None = None) -> str:
     """Render the Talk prompt for `speaker_id` ("narrator" or a character id). Raises KeyError for unknown ids.
 
     `reply_language` (#12): the question's language when it is not English. The rule goes first, so it survives the
     length cap and is not lost under a long English prompt. A book in another language (#117) always gets a rule:
-    see answer_language and language_rule."""
-    text_passages = format_passages(passages)
+    see answer_language and language_rule.
+
+    Over `limit`, the rules and the persona stay whole and the story notes and passages are cut, furthest from the
+    reader (at `reader_para`) first: see _fit."""
     story = story_so_far.strip() or "(the story has only just begun)"
     if book.kind == "textbook":
-        out = NARRATOR_TEMPLATE.format(title=book.title, passages=text_passages)
+        story = ""   # no notes in this prompt
+        template, names = NARRATOR_TEMPLATE, {}
     elif speaker_id == "narrator":
-        out = (NOVEL_NARRATOR_FULL_TEMPLATE if spoilers else NOVEL_NARRATOR_TEMPLATE).format(title=book.title, story_so_far=story, passages=text_passages)
+        template, names = NOVEL_NARRATOR_FULL_TEMPLATE if spoilers else NOVEL_NARRATOR_TEMPLATE, {}
     else:
         character = next((c for c in book.characters if c.id == speaker_id), None)
         if character is None:
             raise KeyError(speaker_id)
-        out = (CHARACTER_FULL_TEMPLATE if spoilers else CHARACTER_TEMPLATE).format(name=character.name, title=book.title, persona=character.persona,
-                                        tone=READER_TONE_RULE, story_so_far=story, passages=text_passages)
+        template = CHARACTER_FULL_TEMPLATE if spoilers else CHARACTER_TEMPLATE
+        names = {"name": character.name, "persona": character.persona, "tone": READER_TONE_RULE}
+    lead = language_rule(book, reply_language)   # a book in another language always gets one (#117)
     if voice_emotion:  # Realtime answers are audio only: no tags, so the feeling has to come from the voice (#14)
-        out = REALTIME_EMOTION_RULE + "\n\n" + out
-    out = language_rule(book, reply_language) + out   # a book in another language always gets one (#117)
-    return out[:limit]
+        lead += REALTIME_EMOTION_RULE + "\n\n"
+
+    def render(story: str, text: str) -> str:
+        return lead + template.format(title=book.title, story_so_far=story, passages=text, **names)
+
+    story, passages = _fit(story, passages, max(0, limit - len(render("", ""))), reader_para)
+    return render(story, format_passages(passages))[:limit]   # the slice only bites when the rules alone are over the limit
 
 
 ANSWER_EMOTION_RULE = ("Start every sentence with the feeling it carries, in square brackets, as one English word from this list "
@@ -181,11 +235,12 @@ WEB_SEARCH_RULE = ("\n\nWeb search is on for this answer. The notes and passages
 MAX_HISTORY_TURNS = 8
 
 
-def format_history(history: list | None) -> str:
+def format_history(history: list | None, max_chars: int | None = None) -> str:
     """Earlier turns of this chat as plain lines (the reader's questions and this character's replies).
 
     A character turn with a `name` (#79 group scene) is another character's reply to the same question, said just
-    before: it is shown under that name (one line, no newlines), so this character can react to it."""
+    before: it is shown under that name (one line, no newlines), so this character can react to it.
+    `max_chars`: the oldest turns are left out to stay within it."""
     lines = []
     for t in (history or [])[-MAX_HISTORY_TURNS:]:
         role = t["role"] if isinstance(t, dict) else t.role
@@ -195,6 +250,8 @@ def format_history(history: list | None) -> str:
         if text:
             who = "Reader" if role == "user" else name if name else "You"
             lines.append(f"{who}: {text}")
+    while max_chars is not None and lines and sum(map(len, lines)) + len(lines) - 1 > max_chars:
+        lines.pop(0)
     return "\n".join(lines)
 
 
@@ -212,7 +269,7 @@ TOOL_RULE = ("\n\nWhen the reader asks you to do something to the book or the pl
 
 def realtime_instructions(book: Book, speaker_id: str, story_so_far: str, passages: list[dict], query: str, *,
                           spoilers: bool = False, text_answer: bool = False, web_search: bool = False,
-                          history: list | None = None) -> str:
+                          history: list | None = None, reader_para: int | None = None) -> str:
     """The per-response instructions of the Realtime answer path (`/api/retrieve`).
 
     `text_answer` (B1): the model writes the answer (output_modalities ["text"]) and Higgs TTS speaks it, so it gets the
@@ -222,19 +279,26 @@ def realtime_instructions(book: Book, speaker_id: str, story_so_far: str, passag
     `history`: the chat so far with this speaker. Live (probe 2026-10-24) the model does not see the conversation's items
     when a response carries instructions, so the history is written here, after the passages and before the rules.
     TOOL_RULE: these instructions replace the session's, so the tool rule is repeated here.
-    The suffixes go after the length cap, so none of them is ever cut off."""
+    The suffixes go after the length cap, so none of them is ever cut off. A long history gives way too (its oldest turns
+    first): when space is short it gets at most half of what the rules leave, the notes and passages the rest."""
     suffix = TOOL_RULE + (WEB_SEARCH_RULE if web_search else "") + (ANSWER_SUFFIX if text_answer else "")
-    earlier = format_history(history)
+    limit = MAX_INSTRUCTIONS_CHARS - len(suffix)
+
+    def body(story: str, passages: list[dict], limit: int) -> str:
+        return build_instructions(book, speaker_id, story, passages, limit, spoilers=spoilers, reader_para=reader_para,
+                                  reply_language=answer_language(book, query), voice_emotion=not text_answer)
+
+    unlimited = 10**9
+    room = limit - len(body("", [], unlimited))   # what the rules leave for the notes, the passages and the history
+    spare = limit - len(body(story_so_far, passages, unlimited))
+    earlier = format_history(history, max(room // 2, spare) - len(HISTORY_NOTE))
     note = (HISTORY_NOTE + earlier) if earlier else ""
-    body = build_instructions(book, speaker_id, story_so_far, passages, MAX_INSTRUCTIONS_CHARS - len(suffix) - len(note),
-                              spoilers=spoilers, reply_language=answer_language(book, query),
-                              voice_emotion=not text_answer)
-    return body + note + suffix
+    return body(story_so_far, passages, limit - len(note)) + note + suffix
 
 
 def build_answer_prompt(book: Book, speaker_id: str, story_so_far: str, passages: list[dict], query: str,
                         *, spoilers: bool = False, history: list | None = None,
-                        web_search: bool = False) -> tuple[str, str]:
+                        web_search: bool = False, reader_para: int | None = None) -> tuple[str, str]:
     """(system, user) for the answer model: the Talk prompt for `speaker_id` plus a spoken-output rule; user is the question.
 
     `history` is the earlier chat with this speaker. It only gives the conversation continuity: the system prompt (built from
@@ -244,7 +308,7 @@ def build_answer_prompt(book: Book, speaker_id: str, story_so_far: str, passages
     length cap, before the spoken-output rule, so neither is cut off."""
     suffix = (WEB_SEARCH_RULE if web_search else "") + ANSWER_SUFFIX
     system = build_instructions(book, speaker_id, story_so_far, passages, MAX_ANSWER_PROMPT_CHARS - len(suffix),
-                                spoilers=spoilers, reply_language=answer_language(book, query))
+                                spoilers=spoilers, reply_language=answer_language(book, query), reader_para=reader_para)
     earlier = format_history(history)
     if earlier:
         return system + suffix, (

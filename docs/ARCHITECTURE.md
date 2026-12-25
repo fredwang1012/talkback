@@ -613,7 +613,7 @@ sequenceDiagram
 ```
 
 On the Realtime answer path (the local default), step 13 calls `POST /api/retrieve` instead. It returns `instructions`
-(k at most 4, at most 8,000 chars, including the chat so far, `LANGUAGE_RULE` and, in text mode, the spoken-output and
+(k at most 4, at most 8,000 chars: the rules whole, then what is nearest the reader, `personas._fit`; it includes the chat so far, `LANGUAGE_RULE` and, in text mode, the spoken-output and
 `[feeling]` marker rule). `TalkClient.respond` then sends `response.create {instructions, input: [the question],
 max_output_tokens 600}`. By default Boson speaks the answer itself through the playback worklet. With the Expressive answers switch on (or `?answers=text`) the session is in
 text mode (`output_modalities: ["text"]`): the answer streams back
