@@ -94,7 +94,7 @@ export interface TalkSession {
   /** Flush local playback, truncate the interrupted item at the played position and cancel the response. Rejects when the cancel is never acknowledged. */
   interrupt(): Promise<void>;
   /** Hand the results of a `tool-call` back and let the model go on speaking. Optional: a session without tools never asks. */
-  returnTools?(results: ToolResult[]): void;
+  returnTools?(results: ToolResult[], goOn?: boolean): void; // goOn false: the turn is over, no further answer
   /** Hands-free (#10): keep the mic open between turns (levels keep coming) without sending audio. Optional. */
   setMonitor?(on: boolean): Promise<void>;
   /** Hold local playback where it is (the reply keeps arriving and waits), and continue it. Optional. */
@@ -244,6 +244,7 @@ export class TalkController {
   private waiters: { predicate: (e: SessionEvent) => boolean; resolve: (e: SessionEvent | null) => void }[] = [];
   private latency: Latency = {};
   private run: { abort: AbortController; timer: ReturnType<typeof setTimeout> | null } | null = null; // the Gemini answer in flight
+  private runningTool = false; // a tool is running right now, called by the turn in progress
   private forceResume = false; // a tool asked for reading to go on after the answer, whatever the auto-resume setting
   private handsFree = false; // #10: the voice gate starts and ends turns instead of the mic button
   private handsFreeTurn = false; // the current turn was started by the gate (never a tap)
@@ -857,6 +858,17 @@ export class TalkController {
     this.backToReading();
   }
 
+  /**
+   * Something else speaks now (a recap, a replayed reply): the turn ends and the book stays paused, so there is one voice
+   * at a time. Asked for by this turn's own tool (open_recap), nothing is cut here: the turn ends when the tool returns.
+   */
+  async giveWay(): Promise<void> {
+    if (this.runningTool) return;
+    this.wasPlayingBeforePress = false;
+    this.forceResume = false;
+    await this.stop();
+  }
+
   /** The quiz part of this turn (and the answer it grades), or null when no quiz runs. Ends the quiz on its last answer or on a stop / command. */
   private quizTurn(query: string): { quiz: Quiz; n: number } | null {
     const q = this.quiz;
@@ -1090,11 +1102,19 @@ export class TalkController {
     const r = this.liveRound();
     const again = r !== null && r.at > 0;
     if (r && !again) this.endRound();
+    let narrated = false;
     const results: ToolResult[] = calls.map((c) => {
       if (again) return { callId: c.callId, output: "Not run: the reader's request was already handled. Just answer the question in character." };
       const outcome = this.d.tools ? this.runTool(c.name, c.args) : { ok: false, output: "Tools are not available here.", chip: null };
+      if (outcome.ok && outcome.narrated) narrated = true;
       return { callId: c.callId, output: outcome.output };
     });
+    if (narrated) { // the narrator speaks now: a spoken confirmation would talk over the recap
+      this.d.session.returnTools?.(results, false);
+      this.turn++;
+      this.endTurn();
+      return;
+    }
     this.set("answering"); // the spoken confirmation follows
     this.d.session.returnTools?.(results);
     void this.awaitAnswer(this.turn, this.d.now()); // the continuation gets its own watchdog
@@ -1103,7 +1123,8 @@ export class TalkController {
   /** Run one tool and apply what it means for the loop: where reading continues (or that it does not) once the answer ends. */
   private runTool(name: string, args: Record<string, unknown>): ToolOutcome {
     let outcome: ToolOutcome;
-    try { outcome = (this.d.tools as ToolRunner)(name, args); } catch (e) { outcome = { ok: false, output: `The tool failed: ${e instanceof Error ? e.message : String(e)}`, chip: null }; }
+    this.runningTool = true;
+    try { outcome = (this.d.tools as ToolRunner)(name, args); } catch (e) { outcome = { ok: false, output: `The tool failed: ${e instanceof Error ? e.message : String(e)}`, chip: null }; } finally { this.runningTool = false; }
     if (outcome.chip) this.d.onToolRun?.(outcome.chip);
     this.quiz = outcome.ok && outcome.quiz && this.d.commands ? { ...outcome.quiz, answered: 0 } : null; // quiz_me starts one; any other tool ends it
     this.quizPending = null;

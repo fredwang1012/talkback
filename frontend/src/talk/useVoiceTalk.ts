@@ -441,7 +441,7 @@ export function useVoiceTalk({ conversationId, enabled, speakerId, voiceFor, hea
     },
     narrate: useCallback(async (heading: string, load: () => Promise<Narration>) => {
       const live = controller.current && !["reading", "talk-idle"].includes(controller.current.state);
-      if (live) void controller.current?.stop(); // a recap is not a question: the live answer stops, nothing is sent to the model
+      if (live) void controller.current?.giveWay(); // a recap is not a question: the live answer stops, nothing is sent to the model
       replayer.current?.stop();
       narration.current?.stop();
       const chat = chatIdRef.current;
@@ -473,14 +473,14 @@ export function useVoiceTalk({ conversationId, enabled, speakerId, voiceFor, hea
       if (msg?.role === "narrator") {
         if (!msg.text || msg.loading || msg.quiet) return;
         replayer.current?.stop();
-        if (live) void controller.current?.stop();
+        if (live) void controller.current?.giveWay();
         narration.current?.toggle(String(id), speechParts(msg.text));
         return;
       }
       narration.current?.stop(); // pauses the recap: one voice at a time
       const item = replayStore.current.get(id);
       if (!item) return;
-      if (live && replayer.current?.playing() !== id) void controller.current?.stop(); // live answer stops cleanly first
+      if (live && replayer.current?.playing() !== id) void controller.current?.giveWay(); // live answer stops cleanly first
       replayIdRef.current = id;
       replayer.current?.toggle(id);
     }, []),

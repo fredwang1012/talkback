@@ -614,10 +614,13 @@ export class TalkClient implements TalkSession {
    * ask for the spoken continuation. The results are repeated as the continuation's `input` message: live (probes 5
    * and 6, 2026-10-24) a function_call_output item is not seen under per-response instructions, a note inside the
    * instructions is not acted on either, and a `system` input role is refused; a `user` input message works.
+   * `goOn` false: someone else speaks next (a recap), so the results are only filed: no answer is asked for, and what
+   * the character was still saying stops.
    */
-  returnTools(results: ToolResult[]): void {
+  returnTools(results: ToolResult[], goOn = true): void {
     this.toolsOut = false;
     for (const r of results) this.send(functionCallOutput(r.callId, r.output));
+    if (!goOn) { void this.interrupt().catch(() => {}).then(() => this.applyModeChange()); return; }
     this.currentResponseId = null;
     const note = toolResultsNote(results, this.lastCallNames, this.lastQuestion);
     this.sendCreate({ type: "response.create", response: { instructions: this.lastInstructions, max_output_tokens: 600, ...(note ? { input: [userInput(note)] } : {}) } });
