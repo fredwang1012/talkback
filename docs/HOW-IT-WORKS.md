@@ -62,8 +62,9 @@ the library shows "This file is already in your library as “X”" with "Open t
 
 **Flow.**
 1. `pages/Library.tsx:AddBook.submit` builds an `UploadRequest` (one entry per file; several files use the file name as
-   title). `Library.startUploads` posts files one at a time with `api.uploadBook` (`POST /api/books/upload`, multipart
-   `file,title,author,kind`).
+   title). `uploadQueue.sendUploads` posts files one at a time with `api.uploadBook` (`POST /api/books/upload`,
+   multipart `file,title,author,kind`). The queue and its cards live outside the page, so opening a book does not drop
+   the files still waiting; the library follows each sent book whenever it is open.
 2. Before FastAPI parses the body, `app/uploadlimit.py:UploadSizeLimit` refuses Transfer-Encoding (400), requires
    Content-Length (411), refuses > 20 MB + 1 MB slack (413) and counts real bytes as they arrive (a lying header still
    gets 413).
