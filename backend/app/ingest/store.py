@@ -29,7 +29,8 @@ def make_book_dir(title: str) -> tuple[str, Path]:
 
 
 def discard_book(book_id: str) -> None:
-    """Remove everything but status.json after a failed ingest."""
+    """Remove everything but status.json after a failed ingest, the reader's original file included (nothing can use
+    it any more). Never raises for that file: the failure must still be reported (a delete removes it later)."""
     d = settings.data_dir / "books" / book_id
     shutil.rmtree(d / "index", ignore_errors=True)
     shutil.rmtree(d / "figures", ignore_errors=True)
@@ -37,6 +38,11 @@ def discard_book(book_id: str) -> None:
         (d / name).unlink(missing_ok=True)
     for tmp in d.glob("book.json.*.tmp"):   # books.save_book's per-call temp files (only left by a crash)
         tmp.unlink(missing_ok=True)
+    for original in (settings.data_dir / "uploads").glob(f"{book_id}.*"):
+        try:
+            original.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 KIND_KEYS = ("kind", "kind_detected", "enrich_retries")   # carried over from the previous status

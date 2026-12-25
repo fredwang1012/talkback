@@ -268,6 +268,47 @@ def test_an_upload_interrupted_by_a_restart_can_be_deleted(client, tmp_path):
     assert not d.exists()
 
 
+@pytest.mark.parametrize("restarted", [False, True])
+def test_a_failed_upload_keeps_no_original_and_can_be_deleted(client, tmp_path, restarted):
+    """The ingest failed: the reader's file is not kept, and the leftover folder can be deleted (not 409 forever)."""
+    r = post(client, "broken.pdf", b"%PDF-1.4 not really a pdf", kind="textbook", title="Broken")
+    bid = r.json()["book_id"]
+    assert client.get(f"/api/books/{bid}/status").json()["status"] == "error"
+    assert list((tmp_path / "uploads").glob("*")) == []
+    if restarted:   # only status.json says it failed
+        processing._upload_status.clear()
+    assert client.delete(f"/api/books/{bid}").status_code == 202
+    assert [p for p in tmp_path.rglob("*") if bid in p.as_posix()] == []
+    assert client.get(f"/api/books/{bid}/status").status_code == 404
+
+
+def test_a_failed_upload_whose_original_is_still_there_is_removed_whole(client, tmp_path):
+    """Uploads that failed before the original was cleaned up: the delete takes the file too."""
+    bid = "u-failed-0000abcd"
+    d = tmp_path / "books" / bid
+    d.mkdir(parents=True)
+    (d / "status.json").write_text('{"status": "error", "message": "The file could not be processed."}')
+    (tmp_path / "uploads").mkdir(exist_ok=True)
+    (tmp_path / "uploads" / f"{bid}.pdf").write_bytes(b"%PDF")
+    assert client.delete(f"/api/books/{bid}").status_code == 202
+    assert not d.exists() and not (tmp_path / "uploads" / f"{bid}.pdf").exists()
+
+
+def test_an_original_that_cannot_be_removed_does_not_hide_the_failure(client, monkeypatch):
+    from app.ingest import store
+    from pathlib import Path
+    real = Path.unlink
+
+    def locked(self, *a, **k):
+        if self.parent.name == "uploads":
+            raise PermissionError("in use")
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(store.Path, "unlink", locked)
+    bid = post(client, "broken.pdf", b"%PDF-1.4 not really a pdf", title="Broken").json()["book_id"]
+    assert client.get(f"/api/books/{bid}/status").json()["status"] == "error"
+
+
 def test_a_failed_local_delete_leaves_a_tombstone_and_resumes(client, tmp_path, monkeypatch):
     bid = upload(client)
     import shutil
