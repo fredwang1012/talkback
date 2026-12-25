@@ -81,7 +81,7 @@ async def _gemini(image: bytes, mime: str) -> str:
     from google.genai import types
     client = gemini.client()
     config = types.GenerateContentConfig(
-        max_output_tokens=1024, response_mime_type="application/json", response_json_schema=SCHEMA,
+        max_output_tokens=1024 + gemini.room(settings.gemini_model), response_mime_type="application/json", response_json_schema=SCHEMA,
         **gemini.thinking_off(settings.gemini_model),
     )
 
@@ -92,7 +92,7 @@ async def _gemini(image: bytes, mime: str) -> str:
     resp = await pacer.shared.call(once, priority="interactive", what="face detect")
     meta = getattr(resp, "usage_metadata", None)
     if meta is not None:
-        n_in, n_out = meta.prompt_token_count or 0, meta.candidates_token_count or 0
+        n_in, n_out = meta.prompt_token_count or 0, gemini.output_tokens(meta)
         usage_log.record("llm", settings.gemini_model, prompt_tokens=n_in, output_tokens=n_out)
         over = price_usd("gemini", "fast", n_in, n_out, model=settings.gemini_model) - estimate_usd()
         if over > 0:

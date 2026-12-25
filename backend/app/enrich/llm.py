@@ -283,8 +283,7 @@ class GeminiProvider:
                                                                    attempts=attempts, sleep=self._sleep)
         meta = getattr(resp, "usage_metadata", None)
         n_in = (getattr(meta, "prompt_token_count", 0) or 0) if meta else 0
-        n_out = ((getattr(meta, "candidates_token_count", 0) or 0)
-                 + (getattr(meta, "thoughts_token_count", 0) or 0)) if meta else 0
+        n_out = gemini.output_tokens(meta)
         cands = getattr(resp, "candidates", None) or []
         reason = str(getattr(cands[0], "finish_reason", "") or "") if cands else ""
         if any(w in reason for w in ("SAFETY", "PROHIBITED", "BLOCKLIST")) or (not cands and getattr(resp, "prompt_feedback", None)):

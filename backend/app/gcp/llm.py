@@ -52,7 +52,8 @@ class GeminiAnswerer:
         replayed. The call takes an interactive slot of the shared Gemini pacer: never queued behind an upload's batch."""
         def config(thinking: bool, grounded: bool):
             return types.GenerateContentConfig(
-                system_instruction=system, max_output_tokens=700,
+                system_instruction=system,
+                max_output_tokens=gemini.ANSWER_TOKENS + (gemini.room(self.model) if thinking else gemini.THINKING_ROOM),
                 **(gemini.thinking_off(self.model) if thinking else {}),
                 **({"tools": [types.Tool(google_search=types.GoogleSearch())]} if grounded else {}),
             )
@@ -121,13 +122,13 @@ class GeminiAnswerer:
                 on_suggestions(suggestions)
         finally:
             if meta is not None and on_usage is not None:
-                on_usage(meta.prompt_token_count or 0, meta.candidates_token_count or 0)
+                on_usage(meta.prompt_token_count or 0, gemini.output_tokens(meta))
             if meta is not None:  # also runs when the consumer abandons the stream
                 usage.record(
                     "llm",
                     self.model,
                     prompt_tokens=meta.prompt_token_count or 0,
-                    output_tokens=meta.candidates_token_count or 0,
+                    output_tokens=gemini.output_tokens(meta),
                     # billed per grounded prompt (past the free tier) only when it returned web sources
                     **({"grounded": True, "sources": len(websearch.clean_sources(sources))} if grounded else {}),
                 )

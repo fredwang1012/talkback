@@ -62,6 +62,20 @@ def thinking_off(model: str) -> dict:
     return {"thinking_config": types.ThinkingConfig(thinking_budget=0)}
 
 
+ANSWER_TOKENS = 700    # the most one spoken answer needs
+THINKING_ROOM = 2048   # added to max_output_tokens for a model whose hidden thoughts count against it
+
+
+def room(model: str) -> int:
+    """Tokens to add to max_output_tokens for `model`'s hidden thoughts (0 when they are switched off)."""
+    return 0 if thinking_off(model) else THINKING_ROOM
+
+
+def output_tokens(meta) -> int:
+    """Billed output of a response's usage_metadata: the reply plus the hidden thoughts, which cost the same."""
+    return (getattr(meta, "candidates_token_count", 0) or 0) + (getattr(meta, "thoughts_token_count", 0) or 0)
+
+
 def client():
     """A google-genai client for the chosen endpoint (Vertex in the Gemini region, else AI Studio with the key)."""
     from google import genai

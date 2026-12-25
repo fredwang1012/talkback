@@ -40,7 +40,7 @@ from .enrich import describe as describe_mod
 from .enrich import detect as detect_mod
 from .enrich import equations, pipeline, series_early, series_link, spend, textbook
 from .enrich.llm import CHARS_PER_TOKEN, SpendLimit, make_llm, price_usd
-from . import face_detect, multilingual
+from . import face_detect, gemini, multilingual
 from .voiceface import emotion
 from .personas import build_answer_prompt
 from .ratelimit import TokenBucket, client_key, normalize_ip
@@ -64,7 +64,8 @@ MAX_ANSWER_STREAMS = 4
 ANSWER_SLOT_SECONDS = 300      # an UNSTARTED stream slot or reservation is dropped after this (guards a leak)
 ANSWER_DEADLINE_SECONDS = 120  # hard limit on one answer stream
 STARTED_GRACE_SECONDS = 60     # a started reservation or slot that outlives deadline + grace is leaked: charged in full
-MAX_OUTPUT_TOKENS = 700        # GeminiAnswerer max_output_tokens: the most one answer can cost in output
+# the most GeminiAnswerer lets one answer cost in output, hidden thoughts included
+MAX_OUTPUT_TOKENS = gemini.ANSWER_TOKENS + gemini.THINKING_ROOM
 MAX_JOBS_KEPT = 50
 GROUNDED_USD = 0.035           # one grounded answer past the free tier, on the answer budget (Gemini 3: $14 / 1,000
                                # search queries, so this covers two queries; it was $35 / 1,000 prompts on 2.5)
