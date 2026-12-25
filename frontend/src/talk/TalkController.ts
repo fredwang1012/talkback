@@ -41,6 +41,10 @@ export const EMPTY_TURNS_FALLBACK = 2;
  */
 export const MERGE_MS = 600;
 
+/** One turn listens this long at most: a key release that never came (or a server turn that never ended) must not leave
+ * the microphone open. */
+export const MAX_LISTEN_MS = 60_000;
+
 /** How many queued sentences are synthesised ahead of the one being spoken. */
 export const PREFETCH_DEPTH = 3;
 
@@ -244,6 +248,7 @@ export class TalkController {
   private handsFree = false; // #10: the voice gate starts and ends turns instead of the mic button
   private handsFreeTurn = false; // the current turn was started by the gate (never a tap)
   private gate = createVoiceGate();
+  private listenTimer: ReturnType<typeof setTimeout> | null = null; // MAX_LISTEN_MS of the current turn
   private opening: Promise<void> = Promise.resolve(); // the session connect started by the current turn (#102)
   private watch = 0; // the answer watchdog in force; an older one that wakes up does nothing
   private quietSince = Number.NEGATIVE_INFINITY; // when the character last stopped speaking (hands-free echo tail, #103)
@@ -357,9 +362,36 @@ export class TalkController {
   private set(s: TalkState): void {
     if (s === this._state) return;
     this._state = s;
+    if (s !== "listening") this.clearListenLimit();
     if (s !== "answering") this.held = false;
     if (s !== "answering") this.setSpeaking(false);
     this.d.onState?.(s);
+  }
+
+  private clearListenLimit(): void {
+    if (this.listenTimer) clearTimeout(this.listenTimer);
+    this.listenTimer = null;
+  }
+
+  private armListenLimit(): void {
+    this.clearListenLimit();
+    this.listenTimer = setTimeout(() => { this.listenTimer = null; this.listenedTooLong(); }, MAX_LISTEN_MS);
+  }
+
+  /** The turn has been listening for MAX_LISTEN_MS: it ends as if the reader had let go, with what was heard so far. */
+  private listenedTooLong(): void {
+    if (this._state !== "listening") return;
+    this.d.onToast?.("That was a long one, so I stopped listening.");
+    const srv = this.srv;
+    if (!srv) { this.handsFreeTurn = true; void this.pttUp(); return; } // never a tap
+    void this.d.session.stopMic(true);
+    if (srv.transcripts.length) void this.finishSrv();
+    else this.dropTurn(srv);
+  }
+
+  /** The turn ends before its question was asked (a typed question, Stop, an error): the mic must not go on capturing. */
+  private dropMic(): void {
+    if (["listening", "transcribing"].includes(this._state)) void this.d.session.stopMic(true);
   }
 
   setAutoResume(v: boolean): void { this.autoResume = v; }
@@ -422,6 +454,7 @@ export class TalkController {
 
   dispose(): void {
     this.clearSrv();
+    this.clearListenLimit();
     if (this.holdTimer) clearTimeout(this.holdTimer);
     this.holdTimer = null;
     this.endQuiz();
@@ -565,6 +598,7 @@ export class TalkController {
     if (this.d.reader.isPlaying()) this.d.reader.pause();
     this.d.onCaption?.("", false);
     this.set("listening");
+    this.armListenLimit();
     if (awaitServer) this.armSrv(BARGE_CONFIRM_MS);
 
     // Cancel, connect and capture all at once (#100, #99): the mic starts now so the first words over the old answer
@@ -705,7 +739,7 @@ export class TalkController {
       srv.speaking = true;
       srv.heardSpeech = true;
       if (itemId && !srv.items.includes(itemId)) srv.items.push(itemId);
-      if (this._state === "transcribing") this.set("listening");
+      if (this._state === "transcribing") { this.set("listening"); this.armListenLimit(); }
       return;
     }
     if (!["reading", "talk-idle", "answering", "resuming"].includes(this._state)) return; // busy: not a question we answer
@@ -777,6 +811,7 @@ export class TalkController {
   async ask(text: string): Promise<void> {
     const query = text.trim();
     if (!query) return;
+    this.dropMic();
     this.abandonSrv();
     this.clearResumeTimer();
     const turn = ++this.turn;
@@ -811,6 +846,7 @@ export class TalkController {
 
   /** Stop speaking and drop the current answer (Stop button). */
   async stop(): Promise<void> {
+    this.dropMic();
     this.abandonSrv();
     const viaAnswer = this.run !== null;
     this.cancelAnswer();
@@ -1020,7 +1056,7 @@ export class TalkController {
       this.applyHold(false);
       this.gate.reset();
       this.clearSrv();
-      if (["listening", "transcribing"].includes(this._state)) { this.turn++; this.backToReading(); }
+      if (["listening", "transcribing"].includes(this._state)) { this.dropMic(); this.turn++; this.backToReading(); }
     }
     if (this.serverMode) {
       if (e.type === "speech-started") this.onServerSpeech(e.itemId);
@@ -1033,7 +1069,13 @@ export class TalkController {
     if (e.type === "playback-drained") this.setSpeaking(false);
     if (e.type === "error") {
       this.d.onToast?.(e.message);
-      if (["listening", "transcribing", "retrieving", "answering"].includes(this._state)) { this.cancelAnswer(); this.turn++; this.backToReading(); }
+      if (["listening", "transcribing", "retrieving", "answering"].includes(this._state)) {
+        this.dropMic(); // the key may still be down: its release finds no turn, so nothing else would stop the mic
+        this.clearSrv();
+        this.cancelAnswer();
+        this.turn++;
+        this.backToReading();
+      }
     }
     if (e.type === "closed" && this._state === "answering" && !this.run) { this.turn++; this.backToReading(); }
     if (e.type === "playback-drained" && this._state === "answering") this.afterAnswer();

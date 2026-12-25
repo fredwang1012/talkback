@@ -15,6 +15,7 @@ import { DEMO_SPEAKER, DEMO_START_PARA, firstChunkAtOrAfter, isDemo } from "../d
 import BookText, { type TranslationView } from "../reader/BookText";
 import { loadBilingual, parasToTranslate, readingChunks, remapIndex, saveBilingual, type BiSettings } from "../reader/bilingual";
 import PlayerBar from "../reader/PlayerBar";
+import { holdSpaceToTalk } from "../reader/holdSpace";
 import RecapPanel, { nothingYet, recapHeading } from "../reader/RecapPanel";
 import type { RecapChoice } from "../reader/RecapMenu";
 import { ReaderEngine, type AudioLike, type ClipSource } from "../reader/ReaderEngine";
@@ -311,25 +312,8 @@ export default function Reader({ bookId }: { bookId: string }) {
   // chat lines from before this visit are not news: the answer bubble only shows questions asked from now on (#34)
   const sinceId = useChatSince(talk.messages);
 
-  // Hold Space to talk (works while reading, to interrupt).
   useEffect(() => {
-    if (!audioAvailable) return;
-    let held = false;
-    const typing = (e: KeyboardEvent) => ["SELECT", "INPUT", "TEXTAREA", "BUTTON"].includes((e.target as HTMLElement).tagName);
-    const down = (e: KeyboardEvent) => {
-      if (e.code !== "Space" || e.repeat || typing(e)) return;
-      e.preventDefault();
-      if (!held) { held = true; pttDown(); }
-    };
-    const up = (e: KeyboardEvent) => {
-      if (e.code !== "Space" || !held) return;
-      e.preventDefault();
-      held = false;
-      pttUp();
-    };
-    window.addEventListener("keydown", down);
-    window.addEventListener("keyup", up);
-    return () => { window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); };
+    if (audioAvailable) return holdSpaceToTalk(pttDown, pttUp);
   }, [audioAvailable, pttDown, pttUp]);
 
   // natural speed (#78) needs new audio, which a demo (pre-rendered only) cannot have

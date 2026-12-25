@@ -35,6 +35,8 @@ export const PRESS_PREROLL_MS = 300;
 
 /** Server-mode hands-free (#135): mic audio held while the socket is not open (or a cancel is out), newest kept. */
 export const STREAM_HOLD_MS = 3000;
+/** Push-to-talk audio held while the socket is not open (or a cancel is out), newest kept: longer than any connect. */
+export const PENDING_MAX_MS = 30_000;
 /** Caption reveal tick (#135): how often the played position is read while an answer plays. */
 export const CAPTION_TICK_MS = 100;
 /** Busy server (upstream_error before anything was heard): how many times the answer is asked again, and after how long. */
@@ -499,6 +501,7 @@ export class TalkClient implements TalkSession {
   async startMic(voiceStarted = false, overSpeech = false): Promise<void> {
     this.micOn = true;
     this.commitWhenOpen = false;
+    if (!(this.monitor && this.wantServer)) this.pendingAudio = []; // held for an earlier turn that never got a socket
     const keepMs = voiceStarted ? (overSpeech ? BARGE_PREROLL_MS : PREROLL_MS) : PRESS_PREROLL_MS;
     const pre = this.recent.splice(0);
     this.recentMs = 0;
@@ -546,10 +549,7 @@ export class TalkClient implements TalkSession {
         return;
       }
       if (this.ready) { this.flushPending(); this.send(inputAudioAppend(b64)); return; }
-      this.pendingAudio.push(b64);
-      let ms = 0;
-      for (const c of this.pendingAudio) ms += chunkMs(c);
-      while (this.pendingAudio.length > 1 && ms > STREAM_HOLD_MS) ms -= chunkMs(this.pendingAudio.shift()!);
+      this.holdAudio(b64, STREAM_HOLD_MS);
       return;
     }
     if (!this.micOn) {
@@ -562,7 +562,15 @@ export class TalkClient implements TalkSession {
       return;
     }
     if (this.ready) this.send(inputAudioAppend(b64));
-    else this.pendingAudio.push(b64); // still connecting, or the old answer is still being cancelled: send in order later
+    else this.holdAudio(b64, PENDING_MAX_MS); // still connecting, or the old answer is still being cancelled: send in order later
+  }
+
+  /** Keep audio that cannot go out yet, at most `maxMs` of it: a socket that never opens must not fill the memory. */
+  private holdAudio(b64: string, maxMs: number): void {
+    this.pendingAudio.push(b64);
+    let ms = 0;
+    for (const c of this.pendingAudio) ms += chunkMs(c);
+    while (this.pendingAudio.length > 1 && ms > maxMs) ms -= chunkMs(this.pendingAudio.shift()!);
   }
 
   private flushPending(): void {
