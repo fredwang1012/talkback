@@ -149,7 +149,8 @@ export class ReaderEngine {
         entry.loaded = { audio, timestamps: r.timestamps, url: r.audio_url, voice: entry.voice ?? r.voice };
         return entry.loaded;
       });
-      entry.promise.catch(() => this.entries.delete(i)); // a failed prefetch is retried when its turn comes
+      // a failed prefetch is retried when its turn comes; a newer request for this chunk (another voice) is not its to drop
+      entry.promise.catch(() => { if (this.entries.get(i) === entry) this.entries.delete(i); });
       this.entries.set(i, entry);
       e = entry;
     }
@@ -356,6 +357,10 @@ export class ReaderEngine {
       return;
     }
     this.deps.sync?.leave(); // the finished chunk's clip comes down now, not when the next clip joins (#104)
+    // the finished chunk is no longer the current one: until the next one's audio is here there is none, so a voice
+    // change does not continue the next chunk at the old one's time, and no word of the old one is lit on the new one
+    if (this.current) this.current.audio.onended = null;
+    this.current = null;
     this.index = next;
     void this.startChunk(this.index, { chained: true });
   }
