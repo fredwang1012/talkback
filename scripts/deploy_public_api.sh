@@ -7,10 +7,13 @@ set -euo pipefail
 # (turning conversion off everywhere breaks gcloud.cmd itself). Ignored on Linux and macOS.
 export MSYS2_ARG_CONV_EXCL="volume="
 
-PROJECT=frederick-talkback
+# Your own project and bucket come from the environment or scripts/deploy.env (git-ignored), never from git.
+source "$(dirname "$0")/_deploy_env.sh"
+require_deploy_vars GCP_PROJECT PUBLIC_BUCKET
+PROJECT="${GCP_PROJECT}"
 REGION=us-central1
 SERVICE=talkback-public
-BUCKET=frederick-talkback-public          # tiny bucket: only the persisted spend counters live here
+BUCKET="${PUBLIC_BUCKET}"                 # tiny bucket: only the persisted spend counters live here
 SA="talkback-public@${PROJECT}.iam.gserviceaccount.com"
 REPO="${REGION}-docker.pkg.dev/${PROJECT}/talkback"
 

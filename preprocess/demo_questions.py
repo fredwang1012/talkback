@@ -5,7 +5,9 @@ Usage: uv run --project backend python preprocess/demo_questions.py [--book hp3-
 Input to the model is ONLY the latest summary at or before the position plus the earlier books' closing summaries
 (books.series_recap), so "already read" answers stay consistent with what the reader has seen. For future questions
 the model writes the question only, never the spoiler answer (the schema has no answer field for them).
-Writes data/demo/questions.json and data/demo/DEMO.md.
+Writes data/demo/private/questions.json and data/demo/private/DEMO.md. That folder is git-ignored: what this script
+generates comes from your own copies of the books and is never committed. data/demo/questions.json is the committed
+sample (public-domain books only, written by hand); this script reads it and never writes it.
 """
 import argparse
 import asyncio
@@ -24,6 +26,8 @@ from app.schema import Book  # noqa: E402
 MODEL = "claude-sonnet-5-5"
 FRACTIONS = (0.40, 0.75)
 EXPECTED_OUT_TOKENS = 900
+SAMPLE = "data/demo/questions.json"   # committed: public-domain books only; read here, never written
+PRIVATE_DIR = "data/demo/private"     # git-ignored: everything this script generates
 
 
 class QA(BaseModel):
@@ -150,6 +154,19 @@ def build_docs(data: list[dict]) -> str:
     return DEMO_HEAD + render_markdown(data) + "\n"
 
 
+def merge_sets(sample: list[dict], previous: list[dict], generated: list[dict]) -> list[dict]:
+    """The committed sample first, then earlier generated books this run did not redo, then this run's books."""
+    out: dict[str, dict] = {}
+    for entry in [*sample, *previous, *generated]:
+        out.pop(entry["book_id"], None)  # a newer entry for the same book replaces the older one, at the end
+        out[entry["book_id"]] = entry
+    return list(out.values())
+
+
+def _read_sets(path: Path) -> list[dict]:
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+
+
 async def main() -> None:
     import llm
 
@@ -181,15 +198,12 @@ async def main() -> None:
     for book in books:
         positions = await asyncio.gather(*(one(book, p) for p in pick_positions(book)))
         out.append({"book_id": book.id, "title": book.title, "positions": list(positions)})
-    (llm.ROOT / "data/demo").mkdir(parents=True, exist_ok=True)
-    existing = llm.ROOT / "data/demo/questions.json"
-    if existing.exists():  # keep hand-written entries (e.g. the shipped Alice sample); only hp* books are generated
-        generated = {e["book_id"] for e in out}
-        out = [e for e in json.loads(existing.read_text(encoding="utf-8"))
-               if not e["book_id"].startswith("hp") and e["book_id"] not in generated] + out
-    (llm.ROOT / "data/demo/questions.json").write_text(json.dumps(out, indent=2, ensure_ascii=False), encoding="utf-8")
-    (llm.ROOT / "data/demo/DEMO.md").write_text(build_docs(out), encoding="utf-8")
-    print("wrote data/demo/questions.json and data/demo/DEMO.md")
+    private = llm.ROOT / PRIVATE_DIR
+    private.mkdir(parents=True, exist_ok=True)
+    out = merge_sets(_read_sets(llm.ROOT / SAMPLE), _read_sets(private / "questions.json"), out)
+    (private / "questions.json").write_text(json.dumps(out, indent=2, ensure_ascii=False), encoding="utf-8")
+    (private / "DEMO.md").write_text(build_docs(out), encoding="utf-8")
+    print(f"wrote {PRIVATE_DIR}/questions.json and {PRIVATE_DIR}/DEMO.md (git-ignored; do not commit them)")
     llm.print_usage()
 
 

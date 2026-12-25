@@ -289,7 +289,7 @@ Same image with `PUBLIC_API=true` (entry `app.asgi:app`), Cloud Run service `tal
 | DX6 | API probes | Probe scripts for TTS, Realtime, Realtime turns, avatar, voice and secret, plus saved captures | Boson | works | [scripts/probe_*.py, scripts/captures] |
 | DX7 | Cost estimates | `estimate_expressive.py` (re-voice cost of rule changes, `--list-sung`), `summarize_textbook.py` estimate, upload estimate | — | works | [scripts/estimate_expressive.py] |
 | DX8 | Pre-render for demos | Pre-renders TTS and avatar clips. `/api/avatars/{book}` lists the clips that exist | Boson | works | [preprocess/prerender_tts.py, prerender_avatar.py] |
-| DX9 | Demo questions | Positions, expected answers and should-decline questions for Alice | — | works | [data/demo/questions.json] |
+| DX9 | Demo questions | Positions, expected answers and should-decline questions for Alice. Sets generated from your own books go to the git-ignored `data/demo/private/` | — | works | [data/demo/questions.json, preprocess/demo_questions.py] |
 | DX10 | Voice/face CLIs | `clone_voice.py --i-have-consent`, `make_face_loops.py`, `bake_voices.py` | Boson | works | [scripts/] |
 | DX11 | Debug drawer | Backtick opens an event log plus a running estimate of the session's Boson spend (TTS, audio in/out, avatar) | — | works | [fe/ui/DebugDrawer.tsx, fe/spend.ts] |
 | DX12 | Degrade-gracefully setup | `.env.example` with a key/degrade table. Runs locally without GCP (BM25, Realtime answers). Vite dev proxy | — | works | [.env.example, README] |
