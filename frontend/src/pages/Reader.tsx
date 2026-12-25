@@ -388,11 +388,12 @@ export default function Reader({ bookId }: { bookId: string }) {
   speedRef.current = { speed, tag: speedTag };
   useEffect(() => { engineRef.current?.setSpeed(speed, speedTag); }, [speed, speedTag, audioAvailable, book, chunks, demo]);
   useEffect(() => { saveNaturalSpeed(naturalSpeed); }, [naturalSpeed]);
-  // a changed cast applies at once, from the local copy (the save runs in the background)
+  // a changed cast applies at once, from the local copy (the save runs in the background); `chunks` and `demo` are
+  // here because the engine is rebuilt for them (a second language switched on), and a new engine knows no voices
   useEffect(() => {
     engineRef.current?.setVoiceResolver(book && castLoaded
       ? (chunk) => castVoice(book, cast, isNovel(book) ? chunk.speaker : "narrator") : null);
-  }, [cast, castLoaded, book, audioAvailable]);
+  }, [cast, castLoaded, book, audioAvailable, chunks, demo]);
 
   /**
    * #33: mini, expanded or hidden. Leaving the expanded view releases a live face (#140), so its answer stops too;
