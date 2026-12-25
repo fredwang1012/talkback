@@ -310,9 +310,20 @@ export default function Library() {
   const addBtn = useRef<HTMLButtonElement>(null);
   const [removals, setRemovals] = useState<Record<string, Removal>>({});
   const alive = useRef<AbortController>(new AbortController());
-  const abortRef = useRef<AbortController | null>(null);
+  // One follower per book: each processing book has its own progress line, and starting another book must not stop
+  // this one's (its note would stay at the last percentage for good). Starting the same book again replaces its own.
+  const followers = useRef(new Map<string, AbortController>());
+  const followerFor = (id: string) => {
+    followers.current.get(id)?.abort();
+    const ctl = new AbortController();
+    followers.current.set(id, ctl);
+    return ctl;
+  };
+  // the shelf could not be loaded; cleared by the next load that works (another error on this page is `error`)
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  const load = () => fetchBooks().then((next) => setBooks((cur) => (sameList(cur, next) ? cur : next))).catch((e: Error) => setError(e.message));
+  const shelve = (next: BookSummary[]) => { setLoadError(null); setBooks((cur) => (sameList(cur, next) ? cur : next)); };
+  const load = () => fetchBooks().then(shelve).catch((e: Error) => setLoadError(e.message));
   const [serverBusy, setServerBusy] = useState(0);   // listed uploads whose enrichment or indexing is still running or queued
   const refresher = useRef<{ poke: () => void } | null>(null);
   const loadHidden = () => fetchHiddenBooks().then(setHidden).catch(() => setHidden([]));
@@ -339,12 +350,12 @@ export default function Library() {
     if (!processing) return;
     const r = startListRefresh({
       fetch: fetchBooks,
-      apply: (next) => setBooks((cur) => (sameList(cur, next) ? cur : next)),
+      apply: shelve,
     });
     refresher.current = r;
     return () => { r.stop(); if (refresher.current === r) refresher.current = null; };
   }, [processing]);
-  useEffect(() => () => abortRef.current?.abort(), []);
+  useEffect(() => () => { for (const c of followers.current.values()) c.abort(); }, []);
   useEffect(() => { const c = new AbortController(); alive.current = c; return () => c.abort(); }, []);
 
   const setNote = (id: string, note: MoveNote | null) =>
@@ -364,9 +375,7 @@ export default function Library() {
   }
 
   async function move(b: BookSummary) {
-    const ctl = new AbortController();
-    abortRef.current?.abort();
-    abortRef.current = ctl;
+    const ctl = followerFor(b.id);
     setMoving(true);
     setNote(b.id, null);
     try {
@@ -418,6 +427,7 @@ export default function Library() {
 
   async function restore(h: HiddenBook) {
     setHidden((list) => list.filter((x) => x.id !== h.id));
+    setError(null);
     try {
       await restoreBook(h.id);
     } catch (err) {
@@ -509,9 +519,7 @@ export default function Library() {
   const dismissJob = (j: UploadJob) => setJobs((js) => js.filter((x) => x.key !== j.key));
 
   async function confirmProcessing(b: BookSummary) {
-    const ctl = new AbortController();
-    abortRef.current?.abort();
-    abortRef.current = ctl;
+    const ctl = followerFor(b.id);
     setNote(b.id, { id: b.id, text: "Starting", progress: 0 });
     try {
       const st = await startEnrichment(b.id);
@@ -545,12 +553,13 @@ export default function Library() {
         </section>
       )}
 
-      {error && (
+      {loadError && (
         <p className="state-line" role="alert">
-          The library could not be reached ({error}). Start the backend with <code>uv run uvicorn app.main:app --port 8000</code>.
+          The library could not be reached ({loadError}). Start the backend with <code>uv run uvicorn app.main:app --port 8000</code>.
         </p>
       )}
-      {!books && !error && <p className="state-line">Opening the shelves…</p>}
+      {error && <p className="state-line" role="alert">{error}</p>}
+      {!books && !loadError && <p className="state-line">Opening the shelves…</p>}
 
       {shelves && (
         <>
