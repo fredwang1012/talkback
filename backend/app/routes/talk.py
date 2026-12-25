@@ -69,6 +69,7 @@ async def retrieve(req: RetrieveRequest, request: Request):
                                     spoilers=req.spoilers, max_chars=REALTIME_MAX_PASSAGE_CHARS, **_series_context(book))
     out["instructions"] = realtime_instructions(book, req.speaker_id, out["story_so_far"], out["passages"], req.query,
                                                 spoilers=req.spoilers, text_answer=req.text_answer, history=req.history,
+                                                reader_para=reader_para,
                                                 web_search=req.web_search and websearch.allowed(book.kind, req.spoilers))
     if search != req.query:
         out["search_query"] = search  # what was searched, for debugging (the browser network panel)
@@ -106,7 +107,7 @@ async def answer(req: RetrieveRequest, request: Request):
     # web search only for textbooks and spoilers-on novels (never a spoiler-safe novel), within today's grounded cap
     grounded = websearch.allowed(book.kind, req.spoilers) and websearch.take_local()
     system, user = build_answer_prompt(book, req.speaker_id, out["story_so_far"], out["passages"], req.query,
-                                        spoilers=req.spoilers, history=req.history, web_search=grounded)
+                                        spoilers=req.spoilers, history=req.history, web_search=grounded, reader_para=reader_para)
     sources: list[dict] = []
     suggestions: list[str] = []   # Google's Search Suggestions markup (shown with the answer, as Google requires)
     search_kw = {"web_search": True, "on_sources": sources.extend, "on_suggestions": suggestions.append} if grounded else {}

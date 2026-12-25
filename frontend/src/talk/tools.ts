@@ -189,8 +189,10 @@ export type ToolOutcome = {
   moveTo?: number;
   /** Reading must go on once the character has finished speaking (read_chapter, resume_reading). Unset: as before the question. */
   play?: boolean;
-  /** Reading should not go on afterwards (pause_reading, quiz_me, explain_here). */
+  /** Reading should not go on afterwards (pause_reading, quiz_me, explain_here, open_recap). */
   pause?: boolean;
+  /** The narrator speaks next, not the character (open_recap): the turn ends without a word more. */
+  narrated?: boolean;
   /** The Gemini path (no Realtime model to read `output`): the question to answer aloud instead of ending the turn silently (<= 500 chars). */
   ask?: string;
   /** quiz_me: the talk loop enters quiz mode with this section (see `quizTurnInstructions`). */
@@ -548,12 +550,12 @@ export function runTool(name: string, args: Record<string, unknown>, ctx: ToolCo
         if (!s) return refuse(`No chapter matches "${asked}". Chapters are numbered 1 to ${topSections(ctx.sections).length}.`);
         if (!ctx.textbook && !ctx.spoilers && s.start_para > ctx.readerPara) return refuse(`${s.title} is past where the reader has read, and spoilers are off. Say so briefly.`);
         act.openRecap("chapter", { id: s.id, title: s.title });
-        return { ok: true, output: `The narrator is summarising ${s.title} in the chat; do not summarise it yourself. Say so in a few words.`, chip: `Recap: ${s.title}` };
+        return { ok: true, output: `The narrator is summarising ${s.title} in the chat; do not summarise it yourself.`, chip: `Recap: ${s.title}`, pause: true, narrated: true };
       }
       const scope: RecapScope = args.scope === "book" ? "book" : args.scope === "series" && ctx.inSeries ? "series" : "chapter";
       act.openRecap(scope);
       const label = scope === "chapter" ? (ctx.textbook ? "this chapter" : "the last chapter") : scope === "book" ? "this book so far" : "the series so far";
-      return { ok: true, output: `The narrator is recapping ${label} in the chat; do not recap it yourself. Say so in a few words.`, chip: `Recap: ${label}` };
+      return { ok: true, output: `The narrator is recapping ${label} in the chat; do not recap it yourself.`, chip: `Recap: ${label}`, pause: true, narrated: true };
     }
     case "bookmark": {
       const label = place(ctx.readerPara);

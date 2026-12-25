@@ -11,7 +11,7 @@ from pathlib import Path
 from fastapi import BackgroundTasks
 from fastapi.responses import JSONResponse
 
-from . import books, deps, indexes, ingest_upload, public_client, recap, retrieval, users
+from . import books, deps, indexes, ingest_upload, public_client, recap, retrieval, users, workers
 from .config import settings
 from .enrich import equations as enrich_equations
 from .enrich import pipeline as enrich_pipeline
@@ -278,7 +278,7 @@ async def _embed_book_locally(book_id: str, chunks) -> None:
         async with _local_embed_slot():
             if book_id in _deleted:
                 return
-            embedder = await asyncio.to_thread(indexes._embedder)   # first use loads the model (seconds): off the loop
+            embedder = await workers.run(workers.EMBED, indexes._embedder)   # first use loads the model (seconds): off the loop
             if embedder is None or not hasattr(embedder, "embed_passages"):
                 log.warning("local embeddings for %s skipped: the e5 model could not be loaded; keyword search only",
                             book_id)
@@ -670,12 +670,13 @@ async def _ingest_work(book_id: str, title: str, author: str, kind: str, data: b
     _set_status(book_id, "processing", "Reading the PDF" if ext == ".pdf" else "Reading the text")
     raw, detected = None, None
     if kind == "auto":  # decide novel or textbook from the extracted text
-        raw = await asyncio.to_thread(ingest_upload.extract_text, data, ext, ingest_upload.figures_dir(book_id))
+        raw = await workers.run(workers.INGEST, ingest_upload.extract_text, data, ext,
+                                ingest_upload.figures_dir(book_id))
         kind, confidence, method = await detect_kind(ingest_upload.plain_text(raw), book_id=book_id)
         detected = {"kind": kind, "confidence": confidence, "method": method}
-    book, chunks = await asyncio.to_thread(ingest_upload.process_upload, book_id, title, author, kind, data, ext,
-                                           raw, detected)
-    await asyncio.to_thread(ingest_upload.publish_book, book)  # readable now; Vertex indexing follows
+    book, chunks = await workers.run(workers.INGEST, ingest_upload.process_upload, book_id, title, author, kind,
+                                     data, ext, raw, detected)
+    await workers.run(workers.INGEST, ingest_upload.publish_book, book)  # readable now; Vertex indexing follows
     indexes._index_for.cache_clear()
     _set_status(book_id, "ready", **({"kind": kind, "kind_detected": detected} if detected else {}))
     if settings.retrieval_backend == "vertex":
@@ -702,8 +703,8 @@ async def _equations_job(book_id: str, data: bytes) -> None:
     readable with whatever was saved."""
     stop = lambda: book_id in _deleted  # noqa: E731
     try:
-        crops = await asyncio.to_thread(ingest_upload.render_equations, book_id, data, stop)
-        inline, shared = await asyncio.to_thread(ingest_upload.render_inline, book_id, data, stop)
+        crops = await workers.run(workers.EQUATIONS, ingest_upload.render_equations, book_id, data, stop)
+        inline, shared = await workers.run(workers.EQUATIONS, ingest_upload.render_inline, book_id, data, stop)
         if not (crops or inline) or stop():
             return
         if not enrich_equations.available():
@@ -774,7 +775,7 @@ async def _reread_as_textbook(book: Book) -> tuple[Book | None, bytes | None]:
         return None, None
     try:
         data = await asyncio.to_thread(pdf.read_bytes)
-        return await asyncio.to_thread(ingest_upload.rebuild_textbook_text, book, data), data
+        return await workers.run(workers.INGEST, ingest_upload.rebuild_textbook_text, book, data), data
     except Exception as e:
         logging.getLogger("app.main").warning("textbook restore failed: %s", type(e).__name__)
         return None, None
@@ -793,7 +794,7 @@ async def _reindex_moved_book(book: Book, background: BackgroundTasks) -> None:
         retrieval.save_index(settings.data_dir / "books" / book.id / "index", chunks, None)
         keep = {f"{book.id}__{c.id}" for c in chunks}
         return chunks, [i for i in stale if i not in keep]
-    chunks, stale = await asyncio.to_thread(local)
+    chunks, stale = await workers.run(workers.INGEST, local)
     indexes._index_for.cache_clear()
     if settings.retrieval_backend == "vertex":
         background.add_task(_reindex_vertex, book, chunks, stale)

@@ -2,6 +2,7 @@
 import asyncio
 import json
 
+from .. import workers
 from ..config import settings
 from ..retrieval import Chunk, make_chunks
 from ..schema import Book
@@ -64,7 +65,7 @@ async def index_book(book: Book, chunks: list[Chunk], embedder, store, on_progre
     async def one(batch: list[Chunk]) -> None:
         nonlocal done
         async with embed_slots:
-            embeddings = await asyncio.to_thread(embedder.embed_documents, [embed_text(c) for c in batch])
+            embeddings = await workers.run(workers.EMBED, embedder.embed_documents, [embed_text(c) for c in batch])
         objects = build_objects(book, batch, embeddings)
         async with upsert_slots:
             await store.upsert(objects)

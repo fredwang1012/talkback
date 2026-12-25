@@ -87,6 +87,79 @@ describe("ReaderEngine", () => {
     expect(fetched.length).toBe(n);
   });
 
+  it("goes on to the next sentence after a pause while the first one was loading", async () => {
+    const { engine, audioFor, snaps } = setup();
+    engine.play();
+    engine.pause(); // the audio has not arrived yet
+    await flush();
+    expect(engine.snapshot()).toMatchObject({ state: "paused", index: 0 });
+    expect(audioFor("c0").played).toBe(0);
+    engine.play();
+    await flush();
+    expect(engine.snapshot().state).toBe("playing");
+    expect(audioFor("c0").played).toBe(1);
+    audioFor("c0").finish();
+    await flush();
+    expect(engine.snapshot()).toMatchObject({ state: "playing", index: 1 });
+    expect(audioFor("c1").playing).toBe(true);
+    expect(snaps).not.toContain("error:0");
+  });
+
+  it("goes on after a pause between two sentences, without repeating the finished one", async () => {
+    const { engine, audioFor } = setup();
+    engine.play();
+    await flush();
+    audioFor("c0").finish(); // the next sentence is being started
+    engine.pause();
+    await flush();
+    expect(engine.snapshot()).toMatchObject({ state: "paused", index: 1 });
+    engine.play();
+    await flush();
+    expect(audioFor("c0").played).toBe(1);
+    expect(audioFor("c1").playing).toBe(true);
+    audioFor("c1").finish();
+    await flush();
+    expect(engine.snapshot()).toMatchObject({ state: "playing", index: 2 });
+  });
+
+  it("goes on after a pause while a changed voice was loading", async () => {
+    const { engine, audios } = setup();
+    engine.play();
+    await flush();
+    engine.setNarratorOnly("oliver");
+    engine.pause(); // the old voice was still playing until the new one is ready
+    await flush();
+    expect(engine.snapshot().state).toBe("paused");
+    engine.play();
+    await flush();
+    const playing = audios.filter((a) => a.playing);
+    expect(playing).toHaveLength(1);
+    playing[0].finish();
+    await flush();
+    expect(engine.snapshot()).toMatchObject({ state: "playing", index: 1 });
+  });
+
+  it("stays paused when the pause comes while the audio element is starting", async () => {
+    const { engine, audioFor } = setup();
+    const orig = FakeAudio.prototype.play;
+    let started = () => {};
+    FakeAudio.prototype.play = async function (this: FakeAudio) { await new Promise<void>((r) => { started = r; }); return orig.call(this); };
+    try {
+      engine.play();
+      await flush();
+      engine.pause();
+      started();
+      await flush();
+    } finally { FakeAudio.prototype.play = orig; }
+    expect(engine.snapshot().state).toBe("paused");
+    expect(audioFor("c0").playing).toBe(false);
+    engine.play();
+    await flush();
+    audioFor("c0").finish();
+    await flush();
+    expect(engine.snapshot()).toMatchObject({ state: "playing", index: 1 });
+  });
+
   it("seeking stops the old chunk, drops stale prefetches and ignores its late 'ended'", async () => {
     const { engine, fetched, audioFor } = setup(12);
     engine.play();

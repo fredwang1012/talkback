@@ -613,7 +613,7 @@ sequenceDiagram
 ```
 
 On the Realtime answer path (the local default), step 13 calls `POST /api/retrieve` instead. It returns `instructions`
-(k at most 4, at most 8,000 chars, including the chat so far, `LANGUAGE_RULE` and, in text mode, the spoken-output and
+(k at most 4, at most 8,000 chars: the rules whole, then what is nearest the reader, `personas._fit`; it includes the chat so far, `LANGUAGE_RULE` and, in text mode, the spoken-output and
 `[feeling]` marker rule). `TalkClient.respond` then sends `response.create {instructions, input: [the question],
 max_output_tokens 600}`. By default Boson speaks the answer itself through the playback worklet. With the Expressive answers switch on (or `?answers=text`) the session is in
 text mode (`output_modalities: ["text"]`): the answer streams back
@@ -939,7 +939,7 @@ flowchart TB
 | Upload abuse | `UploadSizeLimit` middleware (Content-Length plus 1 MB slack), bounded `file.read`, `%PDF` magic, page, char and paragraph caps (2,000 pages, 5 M chars, 5,000 chars per paragraph) | |
 | Untrusted model output | `emotion.strip_tags` (no Boson tag injection into TTS), KaTeX `trust` off, Search Suggestions in a sandboxed iframe, `websearch.clean_sources` (http(s) only, at most 5) | |
 | Web search | `websearch.allowed` | only textbooks and novels with spoilers on. A spoiler-safe novel never gets the Google Search tool. Daily cap in `data/usage/grounded_answers.json` |
-| Spend caps | `enrich/spend.py`, `public_api.py` | configurable. Code defaults: 4 USD per book and 15 USD total for uploads; 1.5 / 10 / 2 / 2 USD on the public service (per book, total, per IP per day, answers per day). The hackathon deploy scripts lift all of them to 1000 USD (export lower values before deploying to restore them), so the project budget is the real guard there |
+| Spend caps | `enrich/spend.py`, `public_api.py` | configurable. Code defaults: 4 USD per book and 15 USD total for uploads; 1.5 / 10 / 2 / 2 USD on the public service (per book, total, per IP per day, answers per day). The deploy scripts use the same values unless others are exported (the hackathon deploy raised them all to 1000 USD) |
 | Kill switches | `budget-stop` function, closing `talkback-public` (remove the `allUsers` invoker), `UPLOAD_ENRICH=false`, `WEB_SEARCH=false`, `--no-iap` toggle | |
 
 Rate limits in `deps.py` and `voiceface/deps.py` (per account or per IP, per 60 s unless noted): token 10, tts 120 (cache misses only), clone 5,
@@ -1000,7 +1000,7 @@ noted. The cap columns show the deployed values; the code defaults are the safe 
 | `ENRICH_GEMINI_MODEL` | empty (so `GEMINI_MODEL`) | empty unless exported | empty unless exported | book processing |
 | `TRANSLATE_MODEL` | empty (so the book processing model) | default | default | bilingual reading |
 | `WEB_SEARCH` | true | default | default | grounding allowed |
-| `GROUNDED_DAILY_CAP` | 100 | 100000 | n/a | grounded answers per UTC day |
+| `GROUNDED_DAILY_CAP` | 100 | 100 (overridable at deploy) | n/a | grounded answers per UTC day |
 | `PUBLIC_GROUNDED_DAILY_CAP` | 50 | n/a | default 50 | |
 | `VS_COLLECTION` | `chunks` | default | n/a | Vector Search collection |
 | `USAGE_LOG_FILE` | true | false (Cloud Logging only) | false | `data/cache/usage.jsonl` |
@@ -1015,10 +1015,10 @@ noted. The cap columns show the deployed values; the code defaults are the safe 
 | `UPLOAD_CONCURRENCY` | 24 | default | default | LLM calls per book |
 | `ENRICH_PARALLEL` | 1000 | default | n/a | uploads enriched at once |
 | `GEMINI_CONCURRENCY_START` / `_MAX` | 8 / 32 | default | default | pacer AIMD |
-| `UPLOAD_BOOK_CAP_USD` / `UPLOAD_TOTAL_CAP_USD` | 4.0 / 15.0 | 1000 / 1000 (overridable at deploy) | n/a | per-book estimate cap / cumulative cap |
+| `UPLOAD_BOOK_CAP_USD` / `UPLOAD_TOTAL_CAP_USD` | 4.0 / 15.0 | 4 / 15 (overridable at deploy) | n/a | per-book estimate cap / cumulative cap |
 | `PUBLIC_API` | false | false | true | public-only app |
 | `PUBLIC_API_URL` | empty (`.env.example` sets it for clones) | unset | n/a | clone client |
-| `PUBLIC_BOOK_CAP_USD`, `PUBLIC_TOTAL_CAP_USD`, `PUBLIC_IP_DAILY_CAP_USD`, `PUBLIC_ANSWER_DAILY_CAP_USD` | 1.5, 10, 2, 2 | n/a | 1000 each (overridable at deploy) | |
+| `PUBLIC_BOOK_CAP_USD`, `PUBLIC_TOTAL_CAP_USD`, `PUBLIC_IP_DAILY_CAP_USD`, `PUBLIC_ANSWER_DAILY_CAP_USD` | 1.5, 10, 2, 2 | n/a | the same (overridable at deploy) | |
 | `PER_USER` | false | true | n/a | requires `IAP_AUDIENCE` (validator) |
 | `IAP_AUDIENCE` | empty | `/projects/PROJECT_NUMBER/locations/REGION/services/talkback` (set by the deploy script) | n/a | |
 | `OWNER_EMAILS` | empty | the author's account | n/a | the first one inherits pre-account data |
@@ -1036,8 +1036,8 @@ preset voices `default, chloe, eleanor, jake, marcus, nora, oliver`, `AUDIO_RATE
 ## 13. Notes
 
 - Deploys are manual (`scripts/deploy_cloudrun.sh --yes`, `scripts/deploy_public_api.sh --yes`). There is no CI deploy.
-- The project-level budget and its kill switch are set up outside the repository (Cloud Billing budget, Pub/Sub topic,
-  `infra/budget_stop`). Their amounts are account settings, not code.
+- The project-level budget and its kill switch (Cloud Billing budget, Pub/Sub topic, `infra/budget_stop`, an alert) are set
+  up by hand: DEPLOY.md, "Budget hard stop". Their amounts are account settings, not code.
 - `GCP_BUCKET` is accepted by the settings but not used by the request paths: on Cloud Run the data bucket is a volume
   mount at `/app/data`.
 - The Realtime event names for function calls (`response.function_call_arguments.*`) are summarized from

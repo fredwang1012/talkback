@@ -30,6 +30,9 @@ jobs:
           cache-dependency-glob: backend/uv.lock
       - run: uv sync --frozen
       - run: uv run pytest -q
+      - name: Budget hard stop (its own dependencies, a fake billing client)
+        working-directory: .
+        run: uv run --no-project --with-requirements infra/budget_stop/requirements.txt --with pytest pytest -q infra/tests
 
   frontend:
     runs-on: ubuntu-latest

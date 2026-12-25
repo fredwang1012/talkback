@@ -274,7 +274,9 @@ async def delete_book(book_id: str, background: BackgroundTasks):
     # (the library shows it as interrupted), so nothing will ever finish it and it must stay deletable.
     interrupted = (book_id not in processing._upload_status and not processing._book_busy(book_id)
                    and (ingest_upload.read_status(book_id) or {}).get("status") == "processing")
-    if processing._book_busy(book_id) or not (resuming or interrupted or (book_dir / "book.json").is_file()):
+    # An ingest that failed has no book.json either, and its job is over: nothing is left to wait for.
+    failed = (processing._upload_status.get(book_id) or ingest_upload.read_status(book_id) or {}).get("status") == "error"
+    if processing._book_busy(book_id) or not (resuming or interrupted or failed or (book_dir / "book.json").is_file()):
         raise HTTPException(409, "This book is still being processed; try again when it finishes.")
     # Claim synchronously (no await since the checks): blocks a concurrent kind change / enrichment / second delete.
     processing._kind_claims.add(book_id)

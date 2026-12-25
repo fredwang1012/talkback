@@ -8,6 +8,7 @@ datapoints a delete could not remove (app/gcp/orphans.py) are never returned: bo
 """
 import asyncio
 
+from .. import workers
 from ..retrieval import Chunk
 from .vectorstore import rrf, spoiler_filter
 
@@ -37,7 +38,7 @@ class VertexIndex:
         n = 4 * k
         text_task = asyncio.ensure_future(self.store.text_search(query, flt, n))  # needs no embedding: start now
         try:
-            vec = await asyncio.to_thread(self.embedder.embed_query, query)
+            vec = await workers.run(workers.SEARCH, self.embedder.embed_query, query)
             vec_hits = await self.store.vector_search([float(x) for x in vec], flt, n)
         except BaseException:
             text_task.cancel()

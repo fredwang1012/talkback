@@ -7,6 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadChat, resetChatMemory } from "../src/talk/chatLog";
 
+const voiced = vi.hoisted(() => [] as string[]); // what the sentence player spoke
 const players = vi.hoisted(() => [] as { onSpeaking: (s: boolean) => void }[]);
 vi.mock("../src/audio/playback", () => ({
   RingPlayer: class {
@@ -17,7 +18,7 @@ vi.mock("../src/audio/playback", () => ({
 }));
 vi.mock("../src/audio/capture", () => ({ MicCapture: class { async start() {} async stop() {} } }));
 vi.mock("../src/talk/sentencePlayer", () => ({
-  createSentenceSpeaker: () => ({ prefetch() {}, play: () => Promise.resolve(), stop() {}, pause() {}, resume() { return true; } }),
+  createSentenceSpeaker: () => ({ prefetch() {}, play: (t: string) => { voiced.push(t); return Promise.resolve(); }, stop() {}, pause() {}, resume() { return true; } }),
 }));
 vi.mock("../src/api", async (orig) => ({
   ...(await orig<typeof import("../src/api")>()),
@@ -29,7 +30,7 @@ vi.mock("../src/api", async (orig) => ({
 }));
 
 import { fetchRetrieve, streamAnswer } from "../src/api";
-import { TALK_COMMANDS } from "../src/talk/tools";
+import { runTool, TALK_COMMANDS } from "../src/talk/tools";
 import { useVoiceTalk, type VoiceTalkArgs } from "../src/talk/useVoiceTalk";
 import type { TalkUi } from "../src/talk/useTalk";
 
@@ -55,7 +56,7 @@ let now = 1_000_000;
 let root: Root; let host: HTMLElement; let latest: TalkUi;
 
 beforeEach(() => {
-  resetChatMemory(); sessionStorage.clear(); FakeSocket.all = []; players.length = 0;
+  resetChatMemory(); sessionStorage.clear(); FakeSocket.all = []; players.length = 0; voiced.length = 0;
   vi.mocked(fetchRetrieve).mockClear(); vi.mocked(streamAnswer).mockClear();
   vi.stubGlobal("WebSocket", FakeSocket);
   vi.spyOn(Date, "now").mockImplementation(() => now);
@@ -190,5 +191,84 @@ describe("useVoiceTalk: answers written by the host", () => {
     await speakRealtime("What is a monad?", "A wrapper with two operations.");
     expect(retrieve).toHaveBeenCalledTimes(1);
     expect(latest.messages.map((m) => m.text)).toEqual(["What is a monad?", "A wrapper with two operations."]);
+  });
+});
+
+describe("a recap asked for by voice: one voice at a time", () => {
+  /** A host with a book being read aloud, whose open_recap tool narrates into the chat (as pages/Reader does). */
+  function book(playing = true) {
+    const log: string[] = [];
+    const reader = {
+      isPlaying: () => playing, currentIndex: () => 7, currentPara: () => 3,
+      pause: () => { playing = false; log.push("pause"); }, play: () => { playing = true; log.push("play"); },
+      resumeAt: (i: number) => { playing = true; log.push(`resumeAt:${i}`); },
+    };
+    const act = { openRecap: () => { void latest.narrate("Last chapter", async () => ({ text: "Alice fell down the hole." })); } };
+    const tools = (name: string, args: Record<string, unknown>) => runTool(name, args, { sections: [{ id: "c1", title: "One", start_para: 0 }], readerPara: 3 } as never, act as never);
+    return { log, host: { reader, tools, autoResume: true, narratorVoice: "oliver" } as Partial<VoiceTalkArgs> };
+  }
+  const later = (ms: number) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+
+  it("Gemini: the command starts the recap and the book stays paused", async () => {
+    const b = book();
+    const answer = vi.fn(async () => {});
+    await mount({ retrieve: notes(), answer, commands: TALK_COMMANDS, ...b.host }, "gemini");
+    await act(async () => { latest.ask("Recap the last chapter"); await flush(); });
+    await later(1700); // past the auto-resume delay
+    expect(voiced).toEqual(["Alice fell down the hole."]);
+    expect(b.log).toEqual(["pause"]);
+    expect(answer).not.toHaveBeenCalled();
+    expect(latest.state).toBe("talk-idle");
+    expect(latest.messages.map((m) => m.role)).toEqual(["user", "tool", "narrator"]);
+  });
+
+  it("Realtime: no spoken confirmation is asked for, and the book stays paused", async () => {
+    const b = book();
+    await mount({ retrieve: notes(), sessionTools: () => [{ type: "function", name: "open_recap" }], ...b.host });
+    await act(async () => { latest.ask("Recap the last chapter for me, would you?"); await flush(); });
+    const ws = FakeSocket.all[0];
+    const creates = () => ws.sent.filter((e) => e.type === "response.create").length;
+    expect(creates()).toBe(1);
+    await act(async () => {
+      ws.recv({ type: "response.created", response: { id: "r1" } });
+      ws.recv({ type: "response.function_call_arguments.done", response_id: "r1", call_id: "c1", name: "open_recap", arguments: "{}" });
+      ws.recv({ type: "response.done", response: { id: "r1", status: "completed" } });
+      await flush();
+    });
+    await later(1700);
+    expect(ws.sent.some((e) => e.type === "conversation.item.create" && e.item?.type === "function_call_output")).toBe(true);
+    expect(creates()).toBe(1);
+    expect(voiced).toEqual(["Alice fell down the hole."]);
+    expect(b.log).toEqual(["pause"]);
+    expect(latest.state).toBe("talk-idle");
+    await act(async () => { latest.ask("Who is Alice?"); await flush(); }); // the session goes on
+    expect(creates()).toBe(2);
+  });
+
+  it("a recap that is refused is still explained by the character", async () => {
+    const b = book();
+    await mount({ retrieve: notes(), sessionTools: () => [{ type: "function", name: "open_recap" }], ...b.host });
+    await act(async () => { latest.ask("Recap chapter 99, would you?"); await flush(); });
+    const ws = FakeSocket.all[0];
+    await act(async () => {
+      ws.recv({ type: "response.created", response: { id: "r1" } });
+      ws.recv({ type: "response.function_call_arguments.done", response_id: "r1", call_id: "c1", name: "open_recap", arguments: '{"chapter":"99"}' });
+      ws.recv({ type: "response.done", response: { id: "r1", status: "completed" } });
+      await flush();
+    });
+    expect(ws.sent.filter((e) => e.type === "response.create")).toHaveLength(2);
+    expect(voiced).toEqual([]);
+  });
+
+  it("a recap picked from the menu during an answer does not start the book under the narrator", async () => {
+    const b = book();
+    await mount({ retrieve: notes(), ...b.host });
+    await act(async () => { latest.ask("Who is Alice?"); await flush(); });
+    expect(latest.state).toBe("answering");
+    await act(async () => { void latest.narrate("Last chapter", async () => ({ text: "Alice fell down the hole." })); await flush(); });
+    FakeSocket.all[0].recv({ type: "error", error: { code: "response_not_active" } });
+    await later(20);
+    expect(voiced).toEqual(["Alice fell down the hole."]);
+    expect(b.log).toEqual(["pause"]);
   });
 });

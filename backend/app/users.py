@@ -109,15 +109,24 @@ _results: dict[str, tuple[float, str | None]] = {}   # sha256(token) -> (valid u
 _results_lock = threading.Lock()
 
 
+def _result_key(token: str) -> str:
+    return hashlib.sha256((settings.iap_audience + "\0" + token).encode()).hexdigest()
+
+
+def _known(key: str, now: float) -> tuple[float, str | None] | None:
+    """The still valid result of an earlier check of this token (its email may be None: refused), else None."""
+    with _results_lock:
+        hit = _results.get(key)
+    return hit if hit and hit[0] > now else None
+
+
 def verify_email(token: str) -> str | None:
     """Verified email of an IAP JWT, or None (missing/invalid/expired/wrong audience). Never logs the token."""
     if not token or not settings.iap_audience:
         return None
-    key = hashlib.sha256((settings.iap_audience + "\0" + token).encode()).hexdigest()
+    key = _result_key(token)
     now = time.monotonic()
-    with _results_lock:
-        hit = _results.get(key)
-    if hit and hit[0] > now:
+    if hit := _known(key, now):
         return hit[1]
     email, ttl = None, 30.0   # failures are cached briefly too, so junk tokens cannot hammer the verifier
     try:
@@ -166,7 +175,11 @@ def identify(request: Request) -> Identity:
 
 
 async def identify_async(headers) -> Identity:
-    """identify_headers off the event loop (a first verification fetches Google's keys over the network)."""
+    """identify_headers, in a thread only for a token not checked yet (that may fetch Google's keys over the network).
+    Every request comes through here, so the usual case must not wait for a free worker thread."""
+    token = headers.get(IAP_HEADER, "") if settings.per_user else ""
+    if not token or not settings.iap_audience or _known(_result_key(token), time.monotonic()):
+        return identify_headers(headers)
     return await asyncio.to_thread(identify_headers, headers)
 
 

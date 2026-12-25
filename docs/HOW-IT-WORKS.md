@@ -1384,11 +1384,11 @@ against $0.30 / $2.50; retires 2027-05-07 or later). The LLM interface has two t
 
 | Guard | Where | Default (code) | Live deploy |
 |---|---|---|---|
-| Per-book enrichment estimate cap | `check_caps`, `UPLOAD_BOOK_CAP_USD` | $4 (stop at 1.25×) | $1000 |
-| Total upload enrichment cap | `UPLOAD_TOTAL_CAP_USD` | $15 | $1000 |
-| Grounded answers per UTC day | `GROUNDED_DAILY_CAP` | 100 | 100,000 |
+| Per-book enrichment estimate cap | `check_caps`, `UPLOAD_BOOK_CAP_USD` | $4 (stop at 1.25×) | same |
+| Total upload enrichment cap | `UPLOAD_TOTAL_CAP_USD` | $15 | same |
+| Grounded answers per UTC day | `GROUNDED_DAILY_CAP` | 100 | same |
 | describe / face-detect calls | in-memory daily counters | 300/day each | same |
-| Public per-book / total / per-IP / answers | `PUBLIC_*_CAP_USD` | $1.5 / $10 / $2 per day / $2 per day | $1000 each |
+| Public per-book / total / per-IP / answers | `PUBLIC_*_CAP_USD` | $1.5 / $10 / $2 per day / $2 per day | same |
 | Public grounded per day | `PUBLIC_GROUNDED_DAILY_CAP` | 50 | 50 |
 | Public face boxes per day | `FACE_DAILY_CALLS` | 100 | 100 |
 | Rate limits (per account/IP, per minute) | `deps.py`, `voiceface/deps.py` TokenBuckets | token 10, TTS misses 120, clone 5, answer 20, retrieve 30, uploads 6, describe 12, avatar renders 12, faces 10, face detect 12, read chunks 30 | same |
@@ -1404,8 +1404,7 @@ against $0.30 / $2.50; retires 2027-05-07 or later). The LLM interface has two t
   `--gcp-budget` etc.).
 - **Kill switches**: the public service is closed by removing `allUsers roles/run.invoker` ("Closing is the kill
   switch", docs/DEPLOY.md); `UPLOAD_ENRICH=false` stops all paid processing (even retries); `WEB_SEARCH=false` stops
-  grounding; the Boson workspace spend cap and a GCP budget are the outer limits (the live deploy lifts the in-app caps
-  to $1000, so the project budget is the real guard there).
+  grounding; the Boson workspace spend cap and a GCP budget are the outer limits (DEPLOY.md, "Budget hard stop").
 - Browser estimate: `spend.ts` (TTS $0.015/1k chars, Realtime in $0.0023 + transcription $0.0025 per min, out $0.014 per
   min, avatar $0.09 per min), shown in the debug drawer.
 
@@ -1455,13 +1454,13 @@ translation/detect/describe/face -> local heuristics or nothing. "Busy" (429) wa
   rsyncs `data/books` to the data bucket's `books/` excluding `u-*` uploads and `cast_settings.json` (never
   overwrites live data, never deletes), `gcloud builds submit`, then `gcloud run deploy talkback` with:
   `RETRIEVAL_BACKEND=vertex, TRUST_PROXY=true, GCP_PROJECT, GCP_REGION=us-central1, UPLOAD_LLM=gemini,
-  UPLOAD_ENRICH=true, UPLOAD_CONFIRM=false, UPLOAD_BOOK_CAP_USD/UPLOAD_TOTAL_CAP_USD=1000 (overridable),
-  GROUNDED_DAILY_CAP=100000, ENRICH_GEMINI_MODEL (empty unless exported), USAGE_LOG_FILE=false, PER_USER=true,
+  UPLOAD_ENRICH=true, UPLOAD_CONFIRM=false, UPLOAD_BOOK_CAP_USD=4, UPLOAD_TOTAL_CAP_USD=15 and
+  GROUNDED_DAILY_CAP=100 (overridable), ENRICH_GEMINI_MODEL (empty unless exported), USAGE_LOG_FILE=false, PER_USER=true,
   IAP_AUDIENCE, OWNER_EMAILS, OWNER_ONLY_BOOKS=hp*`, secret `BOSON_API_KEY`, the bucket mounted at `/app/data` (GCS
   FUSE), gen2, min 0 / max 1 instance, no CPU throttling (background jobs keep running), 1 GiB, 1 CPU, 300 s timeout,
   IAP on.
 - `scripts/deploy_public_api.sh --yes`: same image, service `talkback-public`, `PUBLIC_API=true`, its own service
-  account (`aiplatform.user` + its bucket only), a tiny bucket for spend counters, `PUBLIC_*_CAP_USD=1000` defaults,
+  account (`aiplatform.user` + its bucket only), a tiny bucket for spend counters, the code's `PUBLIC_*_CAP_USD` defaults,
   120 s timeout, **deployed closed**; opened/closed with `allUsers roles/run.invoker`.
 - Single container: the built frontend (`frontend/dist`) is served by FastAPI at `/` (same origin, no CORS);
   `app/asgi.py` picks the app.

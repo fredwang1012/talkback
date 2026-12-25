@@ -35,11 +35,15 @@ export const PRESS_PREROLL_MS = 300;
 
 /** Server-mode hands-free (#135): mic audio held while the socket is not open (or a cancel is out), newest kept. */
 export const STREAM_HOLD_MS = 3000;
+/** Push-to-talk audio held while the socket is not open (or a cancel is out), newest kept: longer than any connect. */
+export const PENDING_MAX_MS = 30_000;
 /** Caption reveal tick (#135): how often the played position is read while an answer plays. */
 export const CAPTION_TICK_MS = 100;
 /** Busy server (upstream_error before anything was heard): how many times the answer is asked again, and after how long. */
 export const BUSY_RETRIES = 1;
 export const BUSY_RETRY_MS = 800;
+/** An answer that was asked for and not even started (no response.created) after this long is lost: nothing waits for it. */
+export const CREATED_WAIT_MS = 10_000;
 /** Text mode (B1): how many answer sentences are synthesised ahead of the one being spoken. */
 export const TEXT_PREFETCH_DEPTH = 3;
 /** Boson's turn detection types, best first (#135); the next one is tried when the server refuses one. */
@@ -248,17 +252,18 @@ export class TalkClient implements TalkSession {
   private sessionServer = false; // the open session was configured with server turn detection
   private sessionAcked = false; // its session.created was seen
   private sessionModel = REALTIME_MODEL_STABLE; // the Realtime model the open session asked for
-  private expectResponse = 0; // response.create calls not yet matched by a response.created
+  private expected: number[] = []; // when each answer not yet started (no response.created) was really asked for
   private language: string | null = null;
   // the character must never hear itself: while held (it speaks, and a short tail after) mic audio is kept, not sent
   private micHeld = false;
   // answers bound to their response id: a cancelled answer's late output is never played or captioned
   private currentResponseId: string | null = null;
   private cancelledIds = new Set<string>();
-  private cancelUncreated = 0; // cancelled after response.create but before its response.created arrived
+  private cancelledEarly: number[] = []; // of those, the ones cut off before they started: cancelled when they do
   // 1.5 preview capacity (Boson feedback #12): about 2 generations at once per key; the next fails with upstream_error
   private lastCreate: ClientEvent | null = null; // the last response.create, sent again once when the server was busy
   private busyRetries = 0;
+  private busyTimer: ReturnType<typeof setTimeout> | null = null; // the wait before asking again: the server has nothing to cancel
   private busyFailed = false; // this response failed with upstream_error before anything was heard
   // #135 voice-timed captions
   private segs: CaptionSegment[] = [];
@@ -294,10 +299,12 @@ export class TalkClient implements TalkSession {
 
   private emit(e: SessionEvent): void { this.listeners.forEach((fn) => fn(e)); }
 
-  private send(evt: ClientEvent): void {
-    if (this.ws?.readyState !== OPEN) return;
+  /** False when the socket is not open: nothing went out. */
+  private send(evt: ClientEvent): boolean {
+    if (this.ws?.readyState !== OPEN) return false;
     this.ws.send(JSON.stringify(evt));
     this.d.onLog?.("send", evt.type, evt);
+    return true;
   }
 
   // ---- connection --------------------------------------------------------------------------------------------
@@ -336,6 +343,7 @@ export class TalkClient implements TalkSession {
       this.ws = ws;
       ws.onopen = () => {
         opened = true;
+        this.forgetAnswers();
         this.sessionServer = this.wantServer;
         this.sessionAcked = false;
         const turn = this.sessionServer ? turnDetection(VAD_TYPES[this.vadIndex]) : null;
@@ -355,6 +363,7 @@ export class TalkClient implements TalkSession {
         this.d.onLog?.("info", `close:${ev.code}`, info);
         if (!wasThis) { if (!opened) reject(new SupersededError()); return; } // never leave `opening` pending for ever
         this.resetResponse();
+        this.forgetAnswers();
         this.dropOutput = false;
         this.interrupting = false;
         if (opened && !this.sessionAcked && this.sessionModel !== REALTIME_MODEL_STABLE && ![1000, 1013, 3000, 4429].includes(ev.code)) {
@@ -382,6 +391,7 @@ export class TalkClient implements TalkSession {
     const ws = this.ws;
     this.ws = null;
     this.resetResponse();
+    this.forgetAnswers();
     this.dropOutput = false;
     this.interrupting = false;
     ws?.close(1000, "chat cleared");
@@ -404,7 +414,7 @@ export class TalkClient implements TalkSession {
   /** A turn is in progress (audio going out, an answer generated, played or waiting for its tools): a socket dropped
    * now would never report the answer's end, and the controller would stay "answering" (#141). */
   private get turnBusy(): boolean {
-    return this.micOn || this.responseActive || (this.responseDone && this.audioStarted) || this.expectResponse > 0 || this.toolsOut
+    return this.micOn || this.responseActive || (this.responseDone && this.audioStarted) || this.expected.length > 0 || this.toolsOut
       || this.textPumping || this.textQueue.length > 0 || this.serverToolPending;
   }
 
@@ -444,7 +454,7 @@ export class TalkClient implements TalkSession {
     this.resetResponse();
     this.dropOutput = false;
     this.interrupting = false;
-    this.expectResponse = 0;
+    this.forgetAnswers();
     ws?.close(1000, reason);
   }
 
@@ -491,6 +501,7 @@ export class TalkClient implements TalkSession {
   async startMic(voiceStarted = false, overSpeech = false): Promise<void> {
     this.micOn = true;
     this.commitWhenOpen = false;
+    if (!(this.monitor && this.wantServer)) this.pendingAudio = []; // held for an earlier turn that never got a socket
     const keepMs = voiceStarted ? (overSpeech ? BARGE_PREROLL_MS : PREROLL_MS) : PRESS_PREROLL_MS;
     const pre = this.recent.splice(0);
     this.recentMs = 0;
@@ -538,10 +549,7 @@ export class TalkClient implements TalkSession {
         return;
       }
       if (this.ready) { this.flushPending(); this.send(inputAudioAppend(b64)); return; }
-      this.pendingAudio.push(b64);
-      let ms = 0;
-      for (const c of this.pendingAudio) ms += chunkMs(c);
-      while (this.pendingAudio.length > 1 && ms > STREAM_HOLD_MS) ms -= chunkMs(this.pendingAudio.shift()!);
+      this.holdAudio(b64, STREAM_HOLD_MS);
       return;
     }
     if (!this.micOn) {
@@ -554,7 +562,15 @@ export class TalkClient implements TalkSession {
       return;
     }
     if (this.ready) this.send(inputAudioAppend(b64));
-    else this.pendingAudio.push(b64); // still connecting, or the old answer is still being cancelled: send in order later
+    else this.holdAudio(b64, PENDING_MAX_MS); // still connecting, or the old answer is still being cancelled: send in order later
+  }
+
+  /** Keep audio that cannot go out yet, at most `maxMs` of it: a socket that never opens must not fill the memory. */
+  private holdAudio(b64: string, maxMs: number): void {
+    this.pendingAudio.push(b64);
+    let ms = 0;
+    for (const c of this.pendingAudio) ms += chunkMs(c);
+    while (this.pendingAudio.length > 1 && ms > maxMs) ms -= chunkMs(this.pendingAudio.shift()!);
   }
 
   private flushPending(): void {
@@ -587,9 +603,7 @@ export class TalkClient implements TalkSession {
   respond(instructions: string, question?: string): void {
     this.resetResponse();
     this.lastInstructions = instructions;
-    this.responseActive = true;
     this.currentResponseId = null;
-    this.expectResponse++;
     const q = question?.trim() ?? "";
     this.lastQuestion = q;
     this.sendCreate({ type: "response.create", response: { instructions, max_output_tokens: 600, ...(q ? { input: [userInput(q)] } : {}) } });
@@ -600,23 +614,34 @@ export class TalkClient implements TalkSession {
    * ask for the spoken continuation. The results are repeated as the continuation's `input` message: live (probes 5
    * and 6, 2026-10-24) a function_call_output item is not seen under per-response instructions, a note inside the
    * instructions is not acted on either, and a `system` input role is refused; a `user` input message works.
+   * `goOn` false: someone else speaks next (a recap), so the results are only filed: no answer is asked for, and what
+   * the character was still saying stops.
    */
-  returnTools(results: ToolResult[]): void {
+  returnTools(results: ToolResult[], goOn = true): void {
     this.toolsOut = false;
     for (const r of results) this.send(functionCallOutput(r.callId, r.output));
-    this.responseActive = true;
+    if (!goOn) { void this.interrupt().catch(() => {}).then(() => this.applyModeChange()); return; }
     this.currentResponseId = null;
-    this.expectResponse++;
     const note = toolResultsNote(results, this.lastCallNames, this.lastQuestion);
     this.sendCreate({ type: "response.create", response: { instructions: this.lastInstructions, max_output_tokens: 600, ...(note ? { input: [userInput(note)] } : {}) } });
   }
 
-  /** A new response.create: remembered so a busy server (upstream_error) can be asked once more. */
+  /** A new response.create: remembered so a busy server (upstream_error) can be asked once more. One that could not
+   * go out (the socket is gone) is not waited for, so there is nothing to cancel later. */
   private sendCreate(evt: ClientEvent): void {
     this.lastCreate = evt;
     this.busyRetries = 0;
     this.busyFailed = false;
-    this.send(evt);
+    this.responseActive = this.send(evt);
+    if (this.responseActive) this.expected.push(Date.now());
+  }
+
+  /** The session is gone, and every answer asked of it: none will start, so none is waited for or cancelled later. */
+  private forgetAnswers(): void {
+    this.expected = [];
+    this.cancelledEarly = [];
+    this.currentResponseId = null;
+    this.lastCreate = null;
   }
 
   /** Pause / resume the reply being played (#90): the rest of the reply keeps arriving and waits in the ring buffer. */
@@ -633,13 +658,15 @@ export class TalkClient implements TalkSession {
    * pretending the old answer stopped.
    */
   async interrupt(): Promise<void> {
-    const active = this.responseActive;
+    const active = this.responseActive && this.busyTimer === null; // waiting to ask a busy server again: nothing runs there
+    if (this.busyTimer) clearTimeout(this.busyTimer);
+    this.busyTimer = null;
     if (active) {
       this.interrupting = true;
       this.dropOutput = true;
       // bind the cancel to the response: its late output (or, if it was not created yet, the whole of it) is dropped
       if (this.currentResponseId) this.markCancelled(this.currentResponseId);
-      else if (this.expectResponse > 0) { this.expectResponse--; this.cancelUncreated++; }
+      else if (this.expected.length) this.cancelledEarly.push(this.expected.pop() as number);
       this.currentResponseId = null;
     }
     this.stopCaptionTimer();
@@ -659,6 +686,8 @@ export class TalkClient implements TalkSession {
     this.interrupting = false;
     this.resetResponse();
     if (!got) {
+      // not even an answer to the cancel, for a reply that never started: the connection is dead, the next turn opens another
+      if (this.cancelledEarly.length) this.dropSocket("no answer from the server");
       this.pendingAudio = [];
       this.commitWhenOpen = false;
       throw new Error("The character could not be stopped. Try again.");
@@ -704,6 +733,8 @@ export class TalkClient implements TalkSession {
   }
 
   private resetResponse(): void {
+    if (this.busyTimer) clearTimeout(this.busyTimer);
+    this.busyTimer = null;
     this.toolsOut = false;
     this.responseActive = false;
     this.responseDone = false;
@@ -922,21 +953,26 @@ export class TalkClient implements TalkSession {
         const rid = (evt.response as { id?: unknown } | undefined)?.id;
         const id = typeof rid === "string" ? rid : null;
         if (id !== null && this.cancelledIds.has(id)) break; // already cancelled
-        if (this.cancelUncreated > 0) { // the answer the reader cut off before it started: cancel it, never play it
-          this.cancelUncreated--;
+        // the answer the reader cut off before it started: cancel it, never play it. One that did not start in
+        // CREATED_WAIT_MS never will, so this one is the next question's (or, with none asked, the lost one after all)
+        const due = this.cancelledEarly.filter((at) => Date.now() - at < CREATED_WAIT_MS);
+        const stray = this.cancelledEarly.length > 0 && this.expected.length === 0;
+        if (due.length || stray) {
+          this.cancelledEarly = due.slice(1);
           if (id !== null) this.markCancelled(id);
           this.dropOutput = true;
           this.send({ type: "response.cancel" });
           break;
         }
-        if (this.expectResponse === 0 && this.sessionServer) { // #135: the server answered a turn by itself; never play it
+        this.cancelledEarly = [];
+        if (this.expected.length === 0 && this.sessionServer) { // #135: the server answered a turn by itself; never play it
           if (id !== null) this.markCancelled(id);
           this.dropOutput = true;
           this.send({ type: "response.cancel" });
           break;
         }
         this.currentResponseId = id;
-        this.expectResponse = Math.max(0, this.expectResponse - 1);
+        this.expected.shift();
         this.clearCaptions();
         this.player.reset(); // zero the played-sample counter so audio_end_ms measures this reply only
         this.dropOutput = false; // a new answer: its output is wanted again
@@ -1024,10 +1060,14 @@ export class TalkClient implements TalkSession {
             this.pendingCalls = [];
             this.responseActive = true;
             this.currentResponseId = null;
-            this.expectResponse++;
             const create = this.lastCreate;
             this.d.onLog?.("info", "busy-retry", `Boson was busy (upstream_error); asking again in ${BUSY_RETRY_MS} ms`);
-            setTimeout(() => { if (this.responseActive && this.lastCreate === create) this.send(create); }, BUSY_RETRY_MS);
+            this.busyTimer = setTimeout(() => {
+              this.busyTimer = null;
+              if (!this.responseActive || this.lastCreate !== create) return;
+              this.responseActive = this.send(create);
+              if (this.responseActive) this.expected.push(Date.now());
+            }, BUSY_RETRY_MS);
             break;
           }
           if (this.sessionModel !== REALTIME_MODEL_STABLE && !fellBackToStable) {
@@ -1050,7 +1090,7 @@ export class TalkClient implements TalkSession {
           this.serverToolPending = true;
           this.responseActive = true; // a barge-in now cancels the answer the server is about to start
           this.currentResponseId = null;
-          this.expectResponse++; // its response.created is expected, never cancelled as a stray one (#135)
+          this.expected.push(Date.now()); // its response.created is expected, never cancelled as a stray one (#135)
           break;
         }
         this.responseDone = true;
